@@ -29,12 +29,18 @@ unset PID
 ACTION_EXIT=0
 ACTION_OUTPUT=""
 ANSWER=""
+BASE=0
+COMMAND=""
 COUNT=0
 CURL_RESPONSE=""
+EDIT_AWK_MESSAGE=""
+EDIT_PATH=""
 JQ_BINARY_FLAG=""
+LAST_LINE=""
 LOG_FILE=""
 LOOP_STATUS=""
 MENU=""
+OS_NAME=""
 PID=$$
 PROMPT_COUNTER=0
 READER_PID=""
@@ -42,9 +48,12 @@ REPLY=""
 REQUEST_MODEL=""
 SERVER_PID=""
 SERVER_PORT=""
+SERVER_TEXT=""
 SERVER_URL=""
+START_TIME=""
 STDIN_TEXT=""
 TASK=""
+TRY=0
 UPDATED_LOG=""
 
 PROMPT_SCRIPT='A user is asking you to use POSIX sh to help with a task.
@@ -417,11 +426,11 @@ launch_server() {
 
 save_server_text() {
     if [ "$SSA_VERBOSE" = 1 ]; then
-        SERVER_LOG=$(tee /dev/stderr) || :
+        SERVER_TEXT=$(tee /dev/stderr) || :
     else
-        SERVER_LOG=$(cat) || :
+        SERVER_TEXT=$(cat) || :
     fi
-    try_save_log --arg server "$SERVER_LOG" \
+    try_save_log --arg server "$SERVER_TEXT" \
         '.server = $server | del(.server_pid)' || :
 }
 

@@ -36,3 +36,100 @@ The plan is the first user turn. Quit
 and # complete both exit 0, so ask
 before that second ssa, or start it
 yourself.
+
+3) False "all three are 0" error
+
+With no tty and SSA_YES=1, the check that
+scripts, edits, and chat are all 0 runs
+before chat is turned off for having no
+tty. A run with only chat on then dies
+saying all three are 0. Check for all
+three first, or keep the value the caller
+set for that check.
+
+4) Leading zeros in SSA_LIMIT
+
+check_number accepts 08. That is not a
+JSON number, so the request body fails to
+build and the run dies as a log error
+with no hint at SSA_LIMIT. Reject a
+leading zero, or set the budget without
+passing it through JSON.
+
+5) SSA_WAIT is not seconds
+
+Each wait step runs curl with a two
+second limit and then sleeps a second, so
+SSA_WAIT=120 can wait about six minutes.
+Count real time, or say in README what
+SSA_WAIT counts.
+
+6) Binary output is lost from the log
+
+store_action_result replaces the output
+in memory with a note before the log is
+written. The log then holds the note and
+the bytes are gone. Show the note on
+screen and keep the bytes in the log, or
+record in the log that they were dropped
+and why.
+
+7) README marker wording
+
+README says a chat or edit reply "starts
+with" the marker. ssa takes the first
+marker line anywhere in the reply, and
+both prompts show a reasoning comment
+first. Fix the wording, or make the code
+match it.
+
+8) Script rules when scripts are off
+
+PROMPT_RULES tells the model to print,
+create files, and use heredocs. With
+scripts off that advice comes back as an
+invalid script every turn. Move those
+lines out of PROMPT_RULES and send them
+only when scripts are on.
+
+9) AGENTS.md layout
+
+The layout tree shows qwen2, gemma, and
+ds beside ssa. They live in
+scriptsThatUseSsa with ssa-multi,
+ssa-chat, and ssa-editor, which the file
+never names. Fix the tree, and say which
+launchers the no new flags rule covers.
+
+10) Style: test form in run_turns
+
+The loop ends on two tests joined by || and
+&&. Use an if block, as the style rules
+ask.
+
+11) Style: nbytes name
+
+The context window function counts string
+lengths, which are characters and not
+bytes. Give it a name that says what it
+counts.
+
+12) Style: store_action_result
+
+It carries a shellcheck disable for word
+splitting it does not do, and its jq call
+is the only one without the binary stdout
+flag. Drop the comment and add the flag.
+
+14) Style: function order
+
+first_action_line sits below
+reply_starts_chat, but its last caller is
+reply_starts_edit. Move it to follow the
+call order.
+
+15) Style: line budget
+
+ssa is at 1000 lines of the 1000 line
+limit. Find lines to cut before adding
+behavior.
