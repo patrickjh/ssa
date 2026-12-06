@@ -133,3 +133,29 @@ call order.
 ssa is at 1000 lines of the 1000 line
 limit. Find lines to cut before adding
 behavior.
+
+16) All reply shapes on by default
+
+Scripts start on. Edits and chat start
+off. Consider starting all three on.
+A person turns a shape off when a small
+model struggles with it.
+
+17) Reconsider # write if JSON edits work
+
+experiments/jsonssa.sh tests JSON
+old_string and new_string edits. If that
+version works, reconsider adding # write
+back as a reply format. ssa has no # write
+today. A new file is a quoted heredoc in
+a script.
+
+18) Drop the server wait or name SSA_WAIT
+
+A slow local model dies while llama-server
+is still loading. The error gives the
+wait and no way to change it. Remove
+that timeout, or name SSA_WAIT in the
+error so the caller can raise it. The
+same wait is in ssa and in
+experiments/jsonssa.sh.
