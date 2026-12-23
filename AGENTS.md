@@ -174,6 +174,15 @@ tokens slowly, and a run should stay usable there. Keep
 prompts and replies short, and do not add a turn or a
 thinking trace the device must generate.
 
+Another goal is that a tiny model can use the tool.
+Qwen 2B is the size that can run on any hardware.
+The reply shapes and tools should work at that size.
+If 2B can follow a shape, a larger model can too.
+If 2B cannot follow a shape, a larger model is
+likely to spend effort on the same format trouble.
+A hard task can still need a larger model. The
+harness only needs 2B to use the tools.
+
 A local model can run with the network off. The files
 stay on the machine, and the log stays there too. If
 the caller points llama-server at a model over the

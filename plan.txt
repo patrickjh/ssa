@@ -159,3 +159,85 @@ that timeout, or name SSA_WAIT in the
 error so the caller can raise it. The
 same wait is in ssa and in
 experiments/jsonssa.sh.
+
+19) Agent mode as the default
+
+Maybe always work in agent mode. The
+default path is one reply today. If
+people want a single turn, stop after
+the first response.
+
+20) SSA_REASONING default none in ssa
+
+experiments/editssa.sh defaults
+SSA_REASONING to none and sends that
+word as reasoning_effort. ssa still
+defaults to 0 and maps 0, off, none,
+1, and on. Think about bringing the
+editssa form back into ssa: default
+none, pass the value through, and
+what to do when the caller wants the
+field omitted.
+
+21) write tool on PATH in editssa
+
+Try a write CLI in experiments/editssa.sh,
+put on PATH the same way as edit. The
+tool reads the new file body from stdin,
+so the contents stay out of shell
+quoting. Fail if the file exists, and
+print one success line. See if a model
+creates files with this more reliably
+than a quoted heredoc.
+
+    write -f hello.txt <<'EOF'
+    hello
+    world
+    EOF
+
+22) ask tool on PATH in editssa
+
+editssa dropped # chat. Try an ask CLI
+on PATH that prints a question and reads
+one line from the user. On the agent
+path, scripts run with stdin /dev/null,
+so ask should read /dev/tty and fail
+clearly when there is no terminal.
+
+    ask "Which file should I change?"
+
+23) stdin form of edit in editssa
+
+edit -s SEARCH -r REPLACE puts the
+search and replace text in shell words.
+That is the quoting problem # edit was
+meant to avoid. Try a form that reads
+the body from stdin, with a separator
+between search and replace.
+
+    edit -f hello.txt <<'EOF'
+    hello
+    =======
+    hello
+    world
+    EOF
+
+24) show tool on PATH in editssa
+
+Models lose their place and spend tokens
+when they cat a whole file. Try a show
+CLI that prints a line range with
+numbers. sed can already do this. The
+test is whether a short, stable output
+helps the model more than raw POSIX.
+
+    show -f ssa -n 50-80
+
+25) search tool on PATH in editssa
+
+grep is enough until a match set fills
+the context. Try a search CLI that
+always prints path:line:text, includes a
+little context, and stops after N hits.
+
+    search -n 20 "setup_edit_tool"
