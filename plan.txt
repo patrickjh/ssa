@@ -241,3 +241,57 @@ always prints path:line:text, includes a
 little context, and stops after N hits.
 
     search -n 20 "setup_edit_tool"
+
+26) Auto restart at the context ceiling
+
+When the next request would pass
+SSA_LIMIT, restart the agent loop
+instead of sliding the window. Tell the
+model the task, that the run is
+restarting, and the last script that
+ran. Maybe add a CLI arg to enable
+this.
+
+27) restart CLI tool
+
+Try a restart CLI the model can call
+to restart the agentic loop. Put it on
+PATH the same way as edit in
+experiments/editssa.sh. After the
+script, reset the loop and tell the
+model the task and that the run is
+restarting.
+
+28) Try finish in editssa
+
+experiments/editssa.sh injects finish
+the same way as edit. The pid is baked
+into the function text. finish sends
+USR2 to that pid. The run ends when
+that signal arrives and the script
+exits 0. See if a model chains it
+after a check:
+
+    cat whatever.txt && finish
+
+29) finish function in ssa
+
+If finish in experiments/editssa.sh
+works, bring the same function into
+ssa. Bake the saved pid into the
+function text, send USR2, and end the
+agent loop when that signal arrives
+and the script exits 0. Drop # complete
+on that path.
+
+30) Show context used in editssa
+
+After a script in experiments/editssa.sh,
+print the context used and SSA_LIMIT
+with the output and the exit code.
+Show that on the terminal and in the
+next user turn, so a person and the
+model can see the window fill. Count
+the full message history, before the
+sliding window drops old turns. The
+model can then choose to restart.

@@ -1,5 +1,5 @@
 #!/bin/sh
-# editssa — experiment: scripts only, plus an edit CLI tool.
+# editssa — experiment: scripts only, plus edit and finish.
 # The product is ssa. Flags are -v, -y, and -m. No -h.
 
 set -u
@@ -29,9 +29,8 @@ BASE=0
 COMMAND=""
 COUNT=0
 CURL_RESPONSE=""
-EDIT_FOLDER=""
+FINISH_REQUESTED=0
 JQ_BINARY_FLAG=""
-LAST_LINE=""
 LOG_FILE=""
 LOOP_STATUS=""
 MENU=""
@@ -52,7 +51,11 @@ TRY=0
 UPDATED_LOG=""
 
 PROMPT='A user is asking you to use POSIX sh to help with a task.
-Your response may be sent directly to sh -c so reply with a script only.
+Your responses may be sent directly to sh -c so reply with a script only.
+You may work on this task over multiple turns in an agentic loop.
+After we run the script you reply with, the next user message is the output
+of running that script along with the exit code so you can see the results.
+Use the "finish" command when the task is done.
 
 Put reasoning in # comments.
 No markdown fences, no thinking tags.
@@ -61,10 +64,15 @@ pick the usual form and name the assumption in a # comment.
 If the task can be done by printing, print.
 Create or change a file only when the task needs that file.
 Create a new file with a quoted heredoc.
-Change an existing file with the edit tool.
+Change an existing file with the "edit" command.
 
-The edit CLI tool is a search and replace tool to change an existing file.
+We have added a few commands to make this easier.
+
+The "edit" command is a search and replace tool to change an existing file.
+
+Syntax:
 edit -f PATH -s SEARCH -r REPLACE
+
 SEARCH must be non-empty and match text in the file exactly once,
 as exact text. REPLACE may be empty, which deletes SEARCH in the file.
 Quote SEARCH and REPLACE so the shell keeps each as one word.
@@ -74,15 +82,13 @@ Example:
 edit -f hello.txt -s "hello" -r "hello
 world"
 
-You can work on the task over multiple turns.
-After a reply is applied, the next user message is the result.
-When the task is done, reply with a script that has # complete
-as the whole reply, or the as last line of a script.The run ends on the whole reply, or when
-that script exits 0.
+The "finish" command is how you stop the agent loop when the task is done.
+You can chain this with other commands to only exit on success.
+
 Example:
 
-# reasoning: the task is complete
-# complete'
+# reasoning: the file is ready
+cat hello.txt && finish'
 
 # Pin messages 0 and 1 (system, first user). Drop the oldest
 # assistant/user pair while content length is over budget and a
@@ -98,22 +104,146 @@ def droppable: length > 4 and .[1].role != .[4].role;
 | $extra + $request + {model: $model, messages: $kept}
 '
 
+EDIT_FUNCTION=$(cat <<'EOF'
+edit() (
+    set -u
+
+    FILE=""
+    SEARCH=""
+    REPLACE=""
+    REPLACE_SET=0
+    JQ_BINARY_FLAG=""
+    RESULT=""
+    STATUS=""
+
+    while [ $# -gt 0 ]; do
+        case $1 in
+            -f)
+                shift
+                [ $# -gt 0 ] || {
+                    printf '%s\n' "edit: -f needs a file" >&2
+                    exit 1
+                }
+                FILE=$1
+                ;;
+            -s)
+                shift
+                [ $# -gt 0 ] || {
+                    printf '%s\n' "edit: -s needs a search string" >&2
+                    exit 1
+                }
+                SEARCH=$1
+                ;;
+            -r)
+                shift
+                [ $# -gt 0 ] || {
+                    printf '%s\n' "edit: -r needs a replace string" >&2
+                    exit 1
+                }
+                REPLACE=$1
+                REPLACE_SET=1
+                ;;
+            --) shift; break ;;
+            -*)
+                printf '%s\n' "edit: unknown flag $1" >&2
+                exit 1
+                ;;
+            *)
+                printf '%s\n' "edit: unexpected argument $1" >&2
+                exit 1
+                ;;
+        esac
+        shift
+    done
+
+    if [ $# -gt 0 ]; then
+        printf '%s\n' "edit: unexpected argument $1" >&2
+        exit 1
+    fi
+    if [ -z "$FILE" ]; then
+        printf '%s\n' "edit: -f needs a file" >&2
+        exit 1
+    fi
+    if [ -z "$SEARCH" ]; then
+        printf '%s\n' "edit: -s needs a search string" >&2
+        exit 1
+    fi
+    if [ "$REPLACE_SET" != 1 ]; then
+        printf '%s\n' "edit: -r needs a replace string" >&2
+        exit 1
+    fi
+    if [ ! -f "$FILE" ]; then
+        printf '%s\n' "edit: $FILE: cannot read file" >&2
+        exit 1
+    fi
+
+    command -v jq >/dev/null 2>&1 || {
+        printf '%s\n' "edit: jq not found on PATH" >&2
+        exit 1
+    }
+    if jq -b -n '""' >/dev/null 2>&1; then
+        JQ_BINARY_FLAG="-b"
+    fi
+
+    # A final dot keeps the file trailing newlines through the shell.
+    # shellcheck disable=SC2086
+    RESULT=$(jq $JQ_BINARY_FLAG -n -rj \
+        --rawfile file "$FILE" \
+        --arg old "$SEARCH" \
+        --arg new "$REPLACE" \
+        '
+        ($file | split($old)) as $parts
+        | if ($parts | length) == 2 then
+            "ok\n" + $parts[0] + $new + $parts[1] + "."
+          else
+            "err\nsearch matched \($parts | length - 1) times (need 1)"
+          end
+        ' 2>&1) || {
+        printf '%s\n' "edit: $FILE: cannot read file" >&2
+        exit 1
+    }
+
+    STATUS=$(printf '%s\n' "$RESULT" | sed -n '1p')
+    if [ "$STATUS" = ok ]; then
+        # ${BODY%.} drops the final dot that kept trailing newlines.
+        BODY=$(printf '%s\n' "$RESULT" | sed '1d')
+        if ! printf '%s' "${BODY%.}" >"$FILE"; then
+            printf '%s\n' "edit: $FILE: cannot write file" >&2
+            exit 1
+        fi
+        printf '%s\n' "edited file: $FILE"
+        exit 0
+    fi
+    if [ "$STATUS" = err ]; then
+        printf '%s\n' "edit: $FILE: $(printf '%s\n' "$RESULT" | sed '1d')" >&2
+        exit 1
+    fi
+    printf '%s\n' "edit: $FILE: $RESULT" >&2
+    exit 1
+)
+EOF
+)
+
+FINISH_FUNCTION="finish() {
+    kill -USR2 $PID || exit 1
+    exit 0
+}"
+
 main() {
-    trap 'stop_server; cleanup_edit_tool; exit 1' USR1
-    trap 'stop_server; cleanup_edit_tool; exit 129' HUP
-    trap 'stop_server; cleanup_edit_tool; exit 130' INT
-    trap 'stop_server; cleanup_edit_tool; exit 143' TERM
+    trap 'stop_server; exit 1' USR1
+    trap 'FINISH_REQUESTED=1' USR2
+    trap 'stop_server; exit 129' HUP
+    trap 'stop_server; exit 130' INT
+    trap 'stop_server; exit 143' TERM
     read_command_line "$@"
     check_can_run
     setup_jq_binary_flag
-    setup_edit_tool
     setup_log
     choose_model
     read_standard_input
     setup_run
     run_turns
     stop_server
-    cleanup_edit_tool
     finish_run
 }
 
@@ -185,145 +315,6 @@ setup_jq_binary_flag() {
     if jq -b -n '""' >/dev/null 2>&1; then
         JQ_BINARY_FLAG="-b"
     fi
-}
-
-setup_edit_tool() {
-    EDIT_FOLDER="${SSA_LOGS}/editssa.${PID}"
-    rm -rf "$EDIT_FOLDER"
-    mkdir "$EDIT_FOLDER" || die "cannot write edit tool"
-    write_edit_tool
-    chmod +x "$EDIT_FOLDER/edit" || die "cannot write edit tool"
-    PATH="${EDIT_FOLDER}:${PATH}"
-    export PATH
-    verbose "edit tool: $EDIT_FOLDER/edit"
-}
-
-write_edit_tool() {
-    cat >"$EDIT_FOLDER/edit" <<'EOF' || die "cannot write edit tool"
-#!/bin/sh
-# edit — unique search and replace for editssa.
-
-set -u
-
-FILE=""
-SEARCH=""
-REPLACE=""
-REPLACE_SET=0
-JQ_BINARY_FLAG=""
-RESULT=""
-STATUS=""
-
-while [ $# -gt 0 ]; do
-    case $1 in
-        -f)
-            shift
-            [ $# -gt 0 ] || {
-                printf '%s\n' "edit: -f needs a file" >&2
-                exit 1
-            }
-            FILE=$1
-            ;;
-        -s)
-            shift
-            [ $# -gt 0 ] || {
-                printf '%s\n' "edit: -s needs a search string" >&2
-                exit 1
-            }
-            SEARCH=$1
-            ;;
-        -r)
-            shift
-            [ $# -gt 0 ] || {
-                printf '%s\n' "edit: -r needs a replace string" >&2
-                exit 1
-            }
-            REPLACE=$1
-            REPLACE_SET=1
-            ;;
-        --) shift; break ;;
-        -*)
-            printf '%s\n' "edit: unknown flag $1" >&2
-            exit 1
-            ;;
-        *)
-            printf '%s\n' "edit: unexpected argument $1" >&2
-            exit 1
-            ;;
-    esac
-    shift
-done
-
-if [ $# -gt 0 ]; then
-    printf '%s\n' "edit: unexpected argument $1" >&2
-    exit 1
-fi
-if [ -z "$FILE" ]; then
-    printf '%s\n' "edit: -f needs a file" >&2
-    exit 1
-fi
-if [ -z "$SEARCH" ]; then
-    printf '%s\n' "edit: -s needs a search string" >&2
-    exit 1
-fi
-if [ "$REPLACE_SET" != 1 ]; then
-    printf '%s\n' "edit: -r needs a replace string" >&2
-    exit 1
-fi
-if [ ! -f "$FILE" ]; then
-    printf '%s\n' "edit: $FILE: cannot read file" >&2
-    exit 1
-fi
-
-command -v jq >/dev/null 2>&1 || {
-    printf '%s\n' "edit: jq not found on PATH" >&2
-    exit 1
-}
-if jq -b -n '""' >/dev/null 2>&1; then
-    JQ_BINARY_FLAG="-b"
-fi
-
-# A final dot keeps the file trailing newlines through the shell.
-# shellcheck disable=SC2086
-RESULT=$(jq $JQ_BINARY_FLAG -n -rj \
-    --rawfile file "$FILE" \
-    --arg old "$SEARCH" \
-    --arg new "$REPLACE" \
-    '
-    ($file | split($old)) as $parts
-    | if ($parts | length) == 2 then
-        "ok\n" + $parts[0] + $new + $parts[1] + "."
-      else
-        "err\nsearch matched \($parts | length - 1) times (need 1)"
-      end
-    ' 2>&1) || {
-    printf '%s\n' "edit: $FILE: cannot read file" >&2
-    exit 1
-}
-
-STATUS=$(printf '%s\n' "$RESULT" | sed -n '1p')
-if [ "$STATUS" = ok ]; then
-    # ${BODY%.} drops the final dot that kept trailing newlines.
-    BODY=$(printf '%s\n' "$RESULT" | sed '1d')
-    if ! printf '%s' "${BODY%.}" >"$FILE"; then
-        printf '%s\n' "edit: $FILE: cannot write file" >&2
-        exit 1
-    fi
-    printf '%s\n' "edited file: $FILE"
-    exit 0
-fi
-if [ "$STATUS" = err ]; then
-    printf '%s\n' "edit: $FILE: $(printf '%s\n' "$RESULT" | sed '1d')" >&2
-    exit 1
-fi
-printf '%s\n' "edit: $FILE: $RESULT" >&2
-exit 1
-EOF
-}
-
-cleanup_edit_tool() {
-    if [ -z "$EDIT_FOLDER" ]; then return; fi
-    rm -rf "$EDIT_FOLDER"
-    EDIT_FOLDER=""
 }
 
 setup_log() {
@@ -536,12 +527,6 @@ run_turns() {
             return
         fi
         call_model
-        if [ "$(printf '%s\n' "$REPLY" | grep .)" = "# complete" ]
-        then
-            verbose "reply: complete"
-            LOOP_STATUS=done
-            return
-        fi
         dispatch_reply
         [ "$LOOP_STATUS" = done ] || [ "$LOOP_STATUS" = quit ] && return
     done
@@ -725,9 +710,12 @@ read_feedback() {
 }
 
 run_script() {
+    FINISH_REQUESTED=0
     ACTION_OUTPUT=$(
         unset SSA_KEY
-        sh -c "$REPLY" </dev/null 2>&1
+        sh -c "$EDIT_FUNCTION
+$FINISH_FUNCTION
+$REPLY" </dev/null 2>&1
         status=$?
         # A final dot keeps the script's trailing newlines.
         printf .
@@ -735,14 +723,9 @@ run_script() {
     )
     store_action_result $?
     finish_action
-    if [ "$ACTION_EXIT" -eq 0 ] && reply_ends_with_complete; then
+    if [ "$ACTION_EXIT" -eq 0 ] && [ "$FINISH_REQUESTED" = 1 ]; then
         LOOP_STATUS=done
     fi
-}
-
-reply_ends_with_complete() {
-    LAST_LINE=$(printf '%s\n' "$REPLY" | grep . | sed -n '$p')
-    [ "$LAST_LINE" = "# complete" ]
 }
 
 store_action_result() {
@@ -814,7 +797,6 @@ finish_run() {
 die() {
     printf '%s\n' "$*" >&2
     stop_server
-    cleanup_edit_tool
     set_log_status "die: $*"
     if [ "$SSA_VERBOSE" = 1 ] && [ -n "${LOG_FILE:-}" ] && [ -f "$LOG_FILE" ]
     then
