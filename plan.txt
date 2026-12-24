@@ -257,10 +257,12 @@ this.
 Try a restart CLI the model can call
 to restart the agentic loop. Put it on
 PATH the same way as edit in
-experiments/editssa.sh. After the
-script, reset the loop and tell the
-model the task and that the run is
-restarting.
+experiments/editssa.sh. Show the model
+the amount of context currently used,
+so it can choose when to restart.
+After the script, reset the loop and
+tell the model the task and that the
+run is restarting.
 
 28) Try finish in editssa
 
@@ -295,3 +297,96 @@ model can see the window fill. Count
 the full message history, before the
 sliding window drops old turns. The
 model can then choose to restart.
+
+31) Show prompt count in editssa
+
+After a script in experiments/editssa.sh,
+print the prompt count and SSA_PROMPTS
+with the output and the exit code.
+Show that on the terminal and in the
+next user turn, so a person and the
+model can see how close the run is to
+the prompt limit. The model can then
+finish before the run stops. When
+SSA_PROMPTS is 0, say there is no
+prompt limit.
+
+32) subagent function in editssa
+
+Try a subagent function in
+experiments/editssa.sh, injected the
+same way as edit and finish. The
+parent names the child task, and
+names a file where the child should
+write its result. The child is a
+fresh ssa run. Keep the child loop
+transcript out of the parent turn.
+Send back a short receipt: exit code
+and the findings path. Allow -m so
+the child can use another model.
+When -m is omitted and the parent
+loaded a gguf, reuse the parent
+server. Stop recursion at depth 1.
+See if a model calls it, writes the
+file, and can read that file after
+a restart.
+
+    subagent -m /models/gemma.gguf <<'EOF'
+    List every function in ssa that
+    writes a file. Write the list to
+    findings.txt, then finish.
+    EOF
+
+33) Keep the provider key out of ssa
+
+SSA_KEY is unset before sh -c, and
+it is not written to the log. A
+nested cloud ssa still needs a key,
+and a model script must not be able
+to read it. Redesign cloud auth so
+the provider key can stay outside
+ssa. One way is an HTTP proxy: the
+proxy holds the key, SSA_URL points
+at the proxy, and SSA_KEY stays
+empty. A child run then inherits
+the URL and needs no secret. Note
+that an open proxy also lets a
+script call the model. Try that
+setup, or another way that keeps
+the key out of the log and out of
+the script.
+
+34) First-turn context script
+
+Try an SSA_ setting in
+experiments/editssa.sh whose value
+is a script. Run it to build the
+first user turn, after the OS and
+directory lines. Keep stdin as a
+one-shot dump. On restart, run the
+script again so the new first turn
+shows the files as they are then.
+Do not replay the original stdin.
+Unset SSA_KEY first. A nonzero
+exit stops the run. Log the script
+and its output. The name is SSA_
+and one word, such as SSA_SEED.
+
+35) tell function in editssa
+
+Try a tell shell function in
+experiments/editssa.sh, injected
+the same way as edit and finish.
+tell writes a note to /dev/tty.
+Script stdout is captured until
+the script exits, so a printed
+line is not live. tell lets the
+model send a one-way note while
+the script runs. Fail clearly
+when there is no terminal, or stay
+quiet so a background run does not
+die. The call is in the JSON log
+as part of the reply. Pair with
+ask if both are tried.
+
+    tell "looking at the files"
