@@ -25,7 +25,6 @@ unset PID
 ACTION_EXIT=0
 ACTION_OUTPUT=""
 ANSWER=""
-BASE=0
 COMMAND=""
 CURL_RESPONSE=""
 FINISH_REQUESTED=0
@@ -33,7 +32,6 @@ JQ_BINARY_FLAG=""
 LOG_FILE=""
 LOOP_STATUS=""
 MENU=""
-OS_NAME=""
 PID=$$
 PROMPT_COUNTER=0
 READER_PID=""
@@ -474,9 +472,8 @@ check_port_number() {
 
 pick_free_port() {
     TRY=0
-    BASE=$((20000 + PID % 10000))
     while [ "$TRY" -lt 10 ]; do
-        SERVER_PORT=$((BASE + TRY))
+        SERVER_PORT=$((20000 + PID % 10000 + TRY))
         SERVER_URL="http://127.0.0.1:${SERVER_PORT}"
         if ! server_answers; then return; fi
         TRY=$((TRY + 1))
@@ -595,9 +592,10 @@ build_system_prompt() {
 }
 
 build_context() {
-    OS_NAME=$(uname -srm 2>/dev/null) || OS_NAME="unknown"
     printf 'The task for this run:\n%s\n\n' "$TASK"
-    printf 'Operating system: %s\nDirectory: %s\n' "$OS_NAME" "$(pwd)"
+    printf 'Operating system: %s\n' \
+        "$(uname -srm 2>/dev/null || printf '%s' unknown)"
+    printf 'Directory: %s\n' "$(pwd)"
     if [ -n "$STDIN_TEXT" ]; then printf '\n%s\n' "$STDIN_TEXT"; fi
 }
 

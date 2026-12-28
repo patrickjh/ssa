@@ -108,3 +108,66 @@ Maybe add a launcher that exports the Windows
 settings and calls ssa, the same way qwen2,
 gemma, and ds do. Keep it a settings file. Do
 not add a native Windows harness.
+
+12) Add [R]estart to the menu
+
+The menu is [Y]es [N]o [Q]uit. Add [R]estart
+as a fourth choice. The answers are y, n, q,
+and r. Restart resets the agent loop. Tell
+the model the task and that the run is
+restarting. Do not run the script that is
+on the menu. Update README.md and AGENTS.md
+when the menu changes.
+
+13) Maybe remove SSA_REASONING
+
+SSA_REASONING sends reasoning_effort in the
+request. The default is none. SSA_JSON can
+already override that field. A local server
+can take --reasoning in SSA_FLAGS. Maybe
+drop SSA_REASONING and let people set
+reasoning through SSA_JSON, SSA_FLAGS, or
+another setting they already have. If it
+goes, update README.md, AGENTS.md, and the
+launchers that export it.
+
+14) Get restartssa.sh under 1000 lines
+
+experiments/restartssa.sh is over the 1000 line
+limit. Get it down under 1000 lines. Maybe
+drop SSA_REASONING as part of that.
+
+15) Maybe remove SSA_EXTRA
+
+SSA_EXTRA adds text to the system prompt
+after the main prompt. Maybe drop it. If it
+goes, update README.md and AGENTS.md.
+
+16) Maybe remove SSA_PORT
+
+SSA_PORT sets the local server port. Empty
+already picks a free port. Maybe drop
+SSA_PORT and always pick a port. A caller
+who wants a fixed port can start
+llama-server and set SSA_URL. If it goes,
+update README.md and AGENTS.md.
+
+17) Maybe remove SSA_WAIT
+
+SSA_WAIT is how long to wait for the local
+server to answer /health. Maybe drop it and
+loop until the server answers. If
+llama-server exits, still stop. A caller
+who wants a time limit can wrap the run
+with timeout. If it goes, update README.md
+and AGENTS.md.
+
+18) Maybe require jq -b on Windows
+
+Some Windows jq builds write CRLF unless
+-b is set. jq 1.6 and older lack -b. Maybe
+on Windows check that jq supports -b, and
+exit if it does not. Then ssa can always
+pass -b and drop JQ_BINARY_FLAG. Linux,
+macOS, and WSL can keep older jq. If this
+lands, update README.md.
