@@ -28,7 +28,7 @@ ANSWER=""
 COMMAND=""
 CURL_RESPONSE=""
 FINISH_REQUESTED=0
-JQ_BINARY_FLAG=""
+JQ_FUNCTION=""
 LOG_FILE=""
 LOOP_STATUS=""
 MENU=""
@@ -127,9 +127,7 @@ restart'
 
 # Send every turn. SSA_LIMIT is the restart ceiling, not a
 # sliding window. Budget 0 means no ceiling.
-CONTEXT_WINDOW_JQ='
-$extra + $request + {model: $model, messages: .messages}
-'
+CONTEXT_WINDOW_JQ='$extra + $request + {model: $model, messages: .messages}'
 
 EDIT_FUNCTION=$(cat <<'EOF'
 edit() (
@@ -139,7 +137,6 @@ edit() (
     SEARCH=""
     REPLACE=""
     REPLACE_SET=0
-    JQ_BINARY_FLAG=""
     RESULT=""
     STATUS=""
 
@@ -208,13 +205,9 @@ edit() (
         printf '%s\n' "edit: jq not found on PATH" >&2
         exit 1
     }
-    if jq -b -n '""' >/dev/null 2>&1; then
-        JQ_BINARY_FLAG="-b"
-    fi
 
     # A final dot keeps the file trailing newlines through the shell.
-    # shellcheck disable=SC2086
-    RESULT=$(jq $JQ_BINARY_FLAG -n -rj \
+    RESULT=$(jq -n -rj \
         --rawfile file "$FILE" \
         --arg old "$SEARCH" \
         --arg new "$REPLACE" \
@@ -265,8 +258,7 @@ Pick a usual form and continue."
     QUESTION=""
 
     clean_line() {
-        printf '%s' "$1" | tr '\n' '?' |
-            sed -e "s/$(printf '\r')/\\\\r/g" |
+        printf '%s' "$1" | tr '\n' '?' | sed -e "s/$(printf '\r')/\\\\r/g" |
             sed -e "s/$(printf '\033')/\\\\e/g" |
             sed -e "s/[^[:print:]$(printf '\t')]/?/g"
     }
@@ -303,15 +295,9 @@ Pick a usual form and continue."
 EOF
 )
 
-FINISH_FUNCTION="finish() {
-    kill -USR2 $PID || exit 1
-    exit 0
-}"
+FINISH_FUNCTION="finish() { kill -USR2 $PID || exit 1; exit 0; }"
 
-RESTART_FUNCTION="restart() {
-    kill -USR1 $PID || exit 1
-    exit 0
-}"
+RESTART_FUNCTION="restart() { kill -USR1 $PID || exit 1; exit 0; }"
 
 main() {
     trap 'FINISH_REQUESTED=1' USR2
@@ -321,7 +307,7 @@ main() {
     trap 'stop_server; exit 143' TERM
     read_command_line "$@"
     check_can_run
-    setup_jq_binary_flag
+    setup_jq
     setup_log
     choose_model
     read_standard_input
@@ -398,21 +384,33 @@ check_terminal() {
     if [ "$SSA_YES" = 0 ]; then die "need /dev/tty or set SSA_YES=1"; fi
 }
 
-setup_jq_binary_flag() {
-    # Some jq builds write CRLF unless -b (binary stdout) is set.
-    # jq 1.6 and older lack -b, so only use it when it works.
-    JQ_BINARY_FLAG=""
-    if jq -b -n '""' >/dev/null 2>&1; then
-        JQ_BINARY_FLAG="-b"
+setup_jq() {
+    # Some jq builds write CRLF unless -b is set.
+    # Probe the bytes. Wrap jq only when -b is needed and it fixes the output.
+    jq -n -j '"\n"' >/dev/null 2>&1 || die "jq failed"
+    if ! jq_writes_crlf; then return; fi
+    jq -b -n '""' >/dev/null 2>&1 ||
+        die "jq writes CRLF and -b is not supported"
+    if jq_binary_writes_crlf; then
+        die "jq -b still writes CRLF"
     fi
+    jq() { command jq -b "$@"; }
+    JQ_FUNCTION='jq() { command jq -b "$@"; }'
+}
+
+jq_writes_crlf() {
+    jq -n -j '"\n"' | od -An -tx1 | grep -q '0d'
+}
+
+jq_binary_writes_crlf() {
+    jq -b -n -j '"\n"' | od -An -tx1 | grep -q '0d'
 }
 
 setup_log() {
     START_TIME=$(date '+%Y-%m-%d_%H.%M.%S')
     LOG_FILE="${SSA_LOGS}/${START_TIME}.${PID}.json"
-    # shellcheck disable=SC2086
     ( umask 077; set -C
-      jq $JQ_BINARY_FLAG -n \
+      jq -n \
           --arg time "$START_TIME" \
           --arg directory "$(pwd)" \
           --arg url "$SSA_URL" \
@@ -585,9 +583,8 @@ log_settings() {
 }
 
 setup_messages() {
-    # shellcheck disable=SC2086
     UPDATED_LOG=$(build_system_prompt |
-        jq $JQ_BINARY_FLAG -Rs \
+        jq -Rs \
             --arg user "$(build_context)" \
             --slurpfile log "$LOG_FILE" \
             '. as $text | $log[0] | .context = $user | .messages = [
@@ -641,9 +638,7 @@ over_context_limit() {
 }
 
 message_count() {
-    # shellcheck disable=SC2086
-    jq $JQ_BINARY_FLAG -r '.messages | length' "$LOG_FILE" ||
-        die "cannot read context"
+    jq -r '.messages | length' "$LOG_FILE" || die "cannot read context"
 }
 
 over_prompt_limit() {
@@ -673,10 +668,7 @@ save_log() {
 }
 
 reasoning_extra() {
-    # shellcheck disable=SC2086
-    jq $JQ_BINARY_FLAG -cn \
-        --arg value "$SSA_REASONING" \
-        '{reasoning_effort:$value}'
+    jq -cn --arg value "$SSA_REASONING" '{reasoning_effort:$value}'
 }
 
 request_extra() {
@@ -698,8 +690,7 @@ send_request() {
 }
 
 post_curl() {
-    # shellcheck disable=SC2086
-    jq $JQ_BINARY_FLAG -cj '.turns[-1].request' "$LOG_FILE" |
+    jq -cj '.turns[-1].request' "$LOG_FILE" |
         curl -sS --fail \
             --retry 4 --retry-connrefused --retry-max-time 120 \
             --connect-timeout 30 \
@@ -710,12 +701,11 @@ post_curl() {
 }
 
 save_model_turn() {
-    # shellcheck disable=SC2086
-    if printf '%s' "$CURL_RESPONSE" | jq $JQ_BINARY_FLAG -e \
+    if printf '%s' "$CURL_RESPONSE" | jq -e \
         '.choices[0].message.content | type == "string"' >/dev/null 2>&1
     then
         UPDATED_LOG=$(printf '%s' "$CURL_RESPONSE" |
-            jq $JQ_BINARY_FLAG -Rs --slurpfile log "$LOG_FILE" \
+            jq -Rs --slurpfile log "$LOG_FILE" \
                 '. as $raw | ($raw | fromjson) as $parsed | $log[0]
                  | .turns[-1].response = $raw
                  | .turns[-1].reply =
@@ -725,7 +715,7 @@ save_model_turn() {
         return
     fi
     UPDATED_LOG=$(printf '%s' "$CURL_RESPONSE" |
-        jq $JQ_BINARY_FLAG -Rs --slurpfile log "$LOG_FILE" \
+        jq -Rs --slurpfile log "$LOG_FILE" \
             '. as $raw | $log[0]
              | .turns[-1].response = $raw
              | .turns[-1].reply = ""') || UPDATED_LOG=""
@@ -734,8 +724,7 @@ save_model_turn() {
 }
 
 print_reply() {
-    # shellcheck disable=SC2086
-    jq $JQ_BINARY_FLAG -rj '.turns[-1].reply' "$LOG_FILE"
+    jq -rj '.turns[-1].reply' "$LOG_FILE"
 }
 
 dispatch_reply() {
@@ -804,8 +793,7 @@ sanitize_output() {
 
 ask_menu() {
     while :; do
-        printf 'Run this script? [Y]es [N]o [Q]uit [R]estart ' \
-            >/dev/tty ||
+        printf 'Run this script? [Y]es [N]o [Q]uit [R]estart ' >/dev/tty ||
             die "need /dev/tty or set SSA_YES=1"
         IFS= read -r ANSWER </dev/tty || die "need /dev/tty or set SSA_YES=1"
         case $ANSWER in
@@ -834,7 +822,8 @@ run_script() {
     RESTART_REQUESTED=0
     ACTION_OUTPUT=$(
         unset SSA_KEY
-        sh -c "$EDIT_FUNCTION
+        sh -c "$JQ_FUNCTION
+$EDIT_FUNCTION
 $ASK_FUNCTION
 $FINISH_FUNCTION
 $RESTART_FUNCTION
@@ -862,9 +851,7 @@ store_action_result() {
 }
 
 output_is_text() {
-    if printf '%s' "$ACTION_OUTPUT" |
-        jq $JQ_BINARY_FLAG -Rs . >/dev/null 2>&1
-    then
+    if printf '%s' "$ACTION_OUTPUT" | jq -Rs . >/dev/null 2>&1; then
         return 0
     fi
     return 1
@@ -882,9 +869,8 @@ show_action_output() {
 }
 
 save_turn_output() {
-    # shellcheck disable=SC2086
     UPDATED_LOG=$(printf '%s' "$ACTION_OUTPUT" |
-        jq $JQ_BINARY_FLAG -Rs \
+        jq -Rs \
             --argjson code "$ACTION_EXIT" \
             --slurpfile log "$LOG_FILE" \
             '. as $raw | $log[0] | .turns[-1].output = $raw
@@ -912,16 +898,12 @@ pending_context() {
 }
 
 context_used() {
-    # shellcheck disable=SC2086
-    jq $JQ_BINARY_FLAG -r \
-        '[.messages[].content | length] | add // 0' \
-        "$LOG_FILE" || die "cannot read context"
+    jq -r '[.messages[].content | length] | add // 0' "$LOG_FILE" ||
+        die "cannot read context"
 }
 
 text_length() {
-    # shellcheck disable=SC2086
-    printf '%s' "$1" | jq $JQ_BINARY_FLAG -Rs 'length' ||
-        die "cannot read context"
+    printf '%s' "$1" | jq -Rs 'length' || die "cannot read context"
 }
 
 print_run_status() {
@@ -938,8 +920,7 @@ print_run_status() {
 }
 
 append_user_text() {
-    # shellcheck disable=SC2086
-    UPDATED_LOG=$(jq $JQ_BINARY_FLAG -Rs --slurpfile log "$LOG_FILE" \
+    UPDATED_LOG=$(jq -Rs --slurpfile log "$LOG_FILE" \
         '. as $text | $log[0] | .messages += [{role:"user", content:$text}]') ||
         die "cannot update log"
     commit_log || die "cannot update log"
@@ -1005,9 +986,7 @@ stop_server() {
 }
 
 read_server_pid() {
-    # shellcheck disable=SC2086
-    SERVER_PID=$(jq $JQ_BINARY_FLAG -r '.server_pid // empty' "$LOG_FILE") ||
-        SERVER_PID=""
+    SERVER_PID=$(jq -r '.server_pid // empty' "$LOG_FILE") || SERVER_PID=""
 }
 
 verbose() {
@@ -1020,8 +999,7 @@ set_log_status() {
 }
 
 try_save_log() {
-    # shellcheck disable=SC2086
-    UPDATED_LOG=$(jq $JQ_BINARY_FLAG "$@" "$LOG_FILE") || return 1
+    UPDATED_LOG=$(jq "$@" "$LOG_FILE") || return 1
     commit_log
 }
 
