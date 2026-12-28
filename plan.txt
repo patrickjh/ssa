@@ -70,10 +70,12 @@ as SSA_SEED.
 
 Help is README.md, outside the program. ssa has
 no -h. Maybe add -h back so a person can print
-the flags, the settings, and how to run without
-opening README. Keep the text short, and decide
-whether README stays the full help or -h becomes
-the help.
+usage without opening README. Keep the text
+short: usage, the flags, then say to look at
+the script source for the environment
+variables. Do not dump the settings into -h.
+This overlaps task 19. Decide whether README
+stays the full help or -h becomes the help.
 
 9) Keep all turns and restart when full
 
@@ -179,9 +181,11 @@ README.md is a local file, but a person who
 has only the script cannot read it. Duplicate
 the help. Put a # comment after each setting
 saying what it does, so a person looking at
-the script source can set it. Re-add -h so
-the flags, the settings, and how to run can
-be printed without opening README. This
-overlaps task 8. If this lands, update
-AGENTS.md, because help is now also in the
-program.
+the script source can set it. Keep those
+comments short enough for 80 columns. Re-add
+-h. Print a short usage and the flags, then
+say to look at the script source for the
+environment variables. Do not dump the
+settings into -h. This overlaps task 8. If
+this lands, update AGENTS.md, because help
+is now also in the program.

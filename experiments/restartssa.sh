@@ -5,18 +5,18 @@
 set -u
 
 # Users can set
-SSA_EXTRA="${SSA_EXTRA:-}"
-SSA_FLAGS="${SSA_FLAGS:-}"
-SSA_JSON="${SSA_JSON:-}"
-SSA_KEY="${SSA_KEY:-}"
-SSA_LIMIT="${SSA_LIMIT:-400000}"
-SSA_LOGS="${SSA_LOGS:-${TMPDIR:-/tmp}}"
-SSA_MODEL="${SSA_MODEL:-}"
-SSA_PROMPTS="${SSA_PROMPTS:-20}"
-SSA_REASONING="${SSA_REASONING:-none}"
-SSA_URL="${SSA_URL:-}"
-SSA_VERBOSE="${SSA_VERBOSE:-0}"
-SSA_YES="${SSA_YES:-0}"
+SSA_EXTRA="${SSA_EXTRA:-}"  # Text added after the system prompt.
+SSA_FLAGS="${SSA_FLAGS:-}"  # Extra args for llama-server.
+SSA_JSON="${SSA_JSON:-}"  # JSON object merged into the http request json body.
+SSA_KEY="${SSA_KEY:-}"  # Bearer token. Not written to the log.
+SSA_LIMIT="${SSA_LIMIT:-400000}"  # Restart ceiling in characters. 0 is none.
+SSA_LOGS="${SSA_LOGS:-${TMPDIR:-/tmp}}"  # Folder for JSON logs.
+SSA_MODEL="${SSA_MODEL:-}"  # Model name for cloud AI or local gguf file path.
+SSA_PROMPTS="${SSA_PROMPTS:-20}"  # Max model calls. 0 is no limit.
+SSA_REASONING="${SSA_REASONING:-none}"  # reasoning_effort. Empty is an error.
+SSA_URL="${SSA_URL:-}"  # Cloud AI provider URL. Needed for a cloud model.
+SSA_VERBOSE="${SSA_VERBOSE:-0}"  # 1 prints notes and server text. 0 does not.
+SSA_YES="${SSA_YES:-0}"  # 1 skips the question and runs autonomously. 0 asks.
 
 # Internal
 unset PID
