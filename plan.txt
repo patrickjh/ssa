@@ -8,447 +8,103 @@ compliance. Have them review the system prompt.
 Add those suggestions as tasks in plan.txt. Leave ssa
 and AGENTS.md as they are while collecting them.
 
-2) Switch between chat and action
-
-See if one run can move between chat
-and action. Chat builds a plan. Action
-runs that plan with a script or an edit.
-
-Try it in ssa with chat and scripts on,
-or in a script that uses ssa. After an
-action, the run should be able to chat
-again.
-
-One way is a plan file in /tmp. Seed it
-first. An edit needs a file that exists
-and a search block that matches once.
-Run ssa -a with scripts off, edits on,
-and chat on. Chat and edits stay valid.
-An edit does not end the run when -a is
-on. # complete ends that run.
-
-Then send the file to a new ssa that has
-scripts:
-
-    cat /tmp/ssa-plan | ssa -a carry out this plan
-
-The plan is the first user turn. Quit
-and # complete both exit 0, so ask
-before that second ssa, or start it
-yourself.
-
-3) False "all three are 0" error
-
-With no tty and SSA_YES=1, the check that
-scripts, edits, and chat are all 0 runs
-before chat is turned off for having no
-tty. A run with only chat on then dies
-saying all three are 0. Check for all
-three first, or keep the value the caller
-set for that check.
-
-4) Leading zeros in SSA_LIMIT
-
-check_number accepts 08. That is not a
-JSON number, so the request body fails to
-build and the run dies as a log error
-with no hint at SSA_LIMIT. Reject a
-leading zero, or set the budget without
-passing it through JSON.
-
-5) SSA_WAIT is not seconds
-
-Each wait step runs curl with a two
-second limit and then sleeps a second, so
-SSA_WAIT=120 can wait about six minutes.
-Count real time, or say in README what
-SSA_WAIT counts.
-
-6) Binary output is lost from the log
-
-store_action_result replaces the output
-in memory with a note before the log is
-written. The log then holds the note and
-the bytes are gone. Show the note on
-screen and keep the bytes in the log, or
-record in the log that they were dropped
-and why.
-
-7) README marker wording
-
-README says a chat or edit reply "starts
-with" the marker. ssa takes the first
-marker line anywhere in the reply, and
-both prompts show a reasoning comment
-first. Fix the wording, or make the code
-match it.
-
-8) Script rules when scripts are off
-
-PROMPT_RULES tells the model to print,
-create files, and use heredocs. With
-scripts off that advice comes back as an
-invalid script every turn. Move those
-lines out of PROMPT_RULES and send them
-only when scripts are on.
-
-9) AGENTS.md layout
-
-The layout tree shows qwen2, gemma, and
-ds beside ssa. They live in
-scriptsThatUseSsa with ssa-multi,
-ssa-chat, and ssa-editor, which the file
-never names. Fix the tree, and say which
-launchers the no new flags rule covers.
-
-10) Style: test form in run_turns
-
-The loop ends on two tests joined by || and
-&&. Use an if block, as the style rules
-ask.
-
-11) Style: nbytes name
-
-The context window function counts string
-lengths, which are characters and not
-bytes. Give it a name that says what it
-counts.
-
-12) Style: store_action_result
-
-It carries a shellcheck disable for word
-splitting it does not do, and its jq call
-is the only one without the binary stdout
-flag. Drop the comment and add the flag.
-
-14) Style: function order
-
-first_action_line sits below
-reply_starts_chat, but its last caller is
-reply_starts_edit. Move it to follow the
-call order.
-
-15) Style: line budget
-
-ssa is at 1000 lines of the 1000 line
-limit. Find lines to cut before adding
-behavior.
-
-16) All reply shapes on by default
-
-Scripts start on. Edits and chat start
-off. Consider starting all three on.
-A person turns a shape off when a small
-model struggles with it.
-
-17) Reconsider # write if JSON edits work
-
-experiments/jsonssa.sh tests JSON
-old_string and new_string edits. If that
-version works, reconsider adding # write
-back as a reply format. ssa has no # write
-today. A new file is a quoted heredoc in
-a script.
-
-18) Drop the server wait or name SSA_WAIT
-
-A slow local model dies while llama-server
-is still loading. The error gives the
-wait and no way to change it. Remove
-that timeout, or name SSA_WAIT in the
-error so the caller can raise it. The
-same wait is in ssa and in
-experiments/jsonssa.sh.
-
-19) Agent mode as the default
-
-Maybe always work in agent mode. The
-default path is one reply today. If
-people want a single turn, stop after
-the first response.
-
-20) SSA_REASONING default none in ssa
-
-experiments/editssa.sh defaults
-SSA_REASONING to none and sends that
-word as reasoning_effort. ssa still
-defaults to 0 and maps 0, off, none,
-1, and on. Think about bringing the
-editssa form back into ssa: default
-none, pass the value through, and
-what to do when the caller wants the
-field omitted.
-
-21) write tool on PATH in editssa
-
-Try a write CLI in experiments/editssa.sh,
-put on PATH the same way as edit. The
-tool reads the new file body from stdin,
-so the contents stay out of shell
-quoting. Fail if the file exists, and
-print one success line. See if a model
-creates files with this more reliably
-than a quoted heredoc.
-
-    write -f hello.txt <<'EOF'
-    hello
-    world
-    EOF
-
-22) ask tool on PATH in editssa
-
-editssa dropped # chat. Try an ask CLI
-on PATH that prints a question and reads
-one line from the user. On the agent
-path, scripts run with stdin /dev/null,
-so ask should read /dev/tty and fail
-clearly when there is no terminal.
-
-    ask "Which file should I change?"
-
-23) stdin form of edit in editssa
-
-edit -s SEARCH -r REPLACE puts the
-search and replace text in shell words.
-That is the quoting problem # edit was
-meant to avoid. Try a form that reads
-the body from stdin, with a separator
-between search and replace.
-
-    edit -f hello.txt <<'EOF'
-    hello
-    =======
-    hello
-    world
-    EOF
-
-24) show tool on PATH in editssa
-
-Models lose their place and spend tokens
-when they cat a whole file. Try a show
-CLI that prints a line range with
-numbers. sed can already do this. The
-test is whether a short, stable output
-helps the model more than raw POSIX.
-
-    show -f ssa -n 50-80
-
-25) search tool on PATH in editssa
-
-grep is enough until a match set fills
-the context. Try a search CLI that
-always prints path:line:text, includes a
-little context, and stops after N hits.
-
-    search -n 20 "setup_edit_tool"
-
-26) Auto restart at the context ceiling
-
-When the next request would pass
-SSA_LIMIT, restart the agent loop
-instead of sliding the window. Tell the
-model the task, that the run is
-restarting, and the last script that
-ran. Maybe add a CLI arg to enable
-this.
-
-27) restart CLI tool
-
-Try a restart CLI the model can call
-to restart the agentic loop. Put it on
-PATH the same way as edit in
-experiments/editssa.sh. Show the model
-the amount of context currently used,
-so it can choose when to restart.
-After the script, reset the loop and
-tell the model the task and that the
-run is restarting.
-
-28) Try finish in editssa
-
-experiments/editssa.sh injects finish
-the same way as edit. The pid is baked
-into the function text. finish sends
-USR2 to that pid. The run ends when
-that signal arrives and the script
-exits 0. See if a model chains it
-after a check:
-
-    cat whatever.txt && finish
-
-29) finish function in ssa
-
-If finish in experiments/editssa.sh
-works, bring the same function into
-ssa. Bake the saved pid into the
-function text, send USR2, and end the
-agent loop when that signal arrives
-and the script exits 0. Drop # complete
-on that path.
-
-30) Show context used in editssa
-
-After a script in experiments/editssa.sh,
-print the context used and SSA_LIMIT
-with the output and the exit code.
-Show that on the terminal and in the
-next user turn, so a person and the
-model can see the window fill. Count
-the full message history, before the
-sliding window drops old turns. The
-model can then choose to restart.
-
-31) Show prompt count in editssa
-
-After a script in experiments/editssa.sh,
-print the prompt count and SSA_PROMPTS
-with the output and the exit code.
-Show that on the terminal and in the
-next user turn, so a person and the
-model can see how close the run is to
-the prompt limit. The model can then
-finish before the run stops. When
-SSA_PROMPTS is 0, say there is no
-prompt limit.
-
-32) subagent function in editssa
-
-Try a subagent function in
-experiments/editssa.sh, injected the
-same way as edit and finish. The
-parent names the child task, and
-names a file where the child should
-write its result. The child is a
-fresh ssa run. Keep the child loop
-transcript out of the parent turn.
-Send back a short receipt: exit code
-and the findings path. Allow -m so
-the child can use another model.
-When -m is omitted and the parent
-loaded a gguf, reuse the parent
-server. Stop recursion at depth 1.
-See if a model calls it, writes the
-file, and can read that file after
-a restart.
-
-    subagent -m /models/gemma.gguf <<'EOF'
-    List every function in ssa that
-    writes a file. Write the list to
-    findings.txt, then finish.
-    EOF
-
-33) Keep the provider key out of ssa
-
-SSA_KEY is unset before sh -c, and
-it is not written to the log. A
-nested cloud ssa still needs a key,
-and a model script must not be able
-to read it. Redesign cloud auth so
-the provider key can stay outside
-ssa. One way is an HTTP proxy: the
-proxy holds the key, SSA_URL points
-at the proxy, and SSA_KEY stays
-empty. A child run then inherits
-the URL and needs no secret. Note
-that an open proxy also lets a
-script call the model. Try that
-setup, or another way that keeps
-the key out of the log and out of
-the script.
-
-34) First-turn context script
-
-Try an SSA_ setting in
-experiments/editssa.sh whose value
-is a script. Run it to build the
-first user turn, after the OS and
-directory lines. Keep stdin as a
-one-shot dump. On restart, run the
-script again so the new first turn
-shows the files as they are then.
-Do not replay the original stdin.
-Unset SSA_KEY first. A nonzero
-exit stops the run. Log the script
-and its output. The name is SSA_
-and one word, such as SSA_SEED.
-
-35) tell function in editssa
-
-Try a tell shell function in
-experiments/editssa.sh, injected
-the same way as edit and finish.
-tell writes a note to /dev/tty.
-Script stdout is captured until
-the script exits, so a printed
-line is not live. tell lets the
-model send a one-way note while
-the script runs. Fail clearly
-when there is no terminal, or stay
-quiet so a background run does not
-die. The call is in the JSON log
-as part of the reply. Pair with
-ask if both are tried.
-
-    tell "looking at the files"
-
-45) Maybe add -h back for help
-
-Help is README.md, outside the
-program. ssa has no -h. Maybe add
--h back so a person can print the
-flags, the settings, and how to
-run without opening README. Keep
-the text short, and decide whether
-README stays the full help or -h
-becomes the help.
-
-46) Keep all turns and restart when full
-
-Keep every turn. Do not slide the
-context window or drop old messages.
-When the next request would pass
-SSA_LIMIT, restart the agent loop.
-Tell the model the task, that the
-run is restarting, and the last
-script that ran. A full window is
-handled by restart, not by dropping
-history. Try this in
-experiments/askssa.sh.
-
-47) Look for simpler and shorter code
-
-Read the whole code base: ssa,
-AGENTS.md, README.md, the
-launchers, scriptsThatUseSsa,
-and experiments. Find ways to
-make the project simpler and
-shorter. Add each finding as a
-task in plan.txt. Leave the
-code as it is while collecting
-them.
-
-48) Review the DeepSeek review of askssa
-
-Read experiments/askssa-DeepSeekReview.txt.
-Decide which problems are real and which
-ones to implement. Leave askssa.sh as it
-is while deciding.
-
-49) Set up this Windows laptop for tests
-
-This laptop has no models and no
-llama-server. Git Bash is here. jq is
-installed and may not be on PATH. The
-launchers still point at /mnt/ssd.
-
-Set up Git Bash so ssa can run: PATH
-for jq, curl, and the other tools.
-Then a model path: cloud with SSA_URL
-and SSA_KEY, or llama-server plus a
-GGUF file.
-
-Maybe add a launcher that exports the
-Windows settings and calls ssa, the
-same way qwen2, gemma, and ds do.
-Keep it a settings file. Do not add
-a native Windows harness.
+2) Binary output is lost from the log
+
+store_action_result keeps script output in a shell
+variable, so NUL bytes are already gone. If jq then
+refuses the text, the output becomes a hex dump of
+that damaged text. Show a note on screen and keep
+the bytes in the log, or record in the log that
+they were dropped and why.
+
+3) Auto restart at the context ceiling
+
+When the next request would pass SSA_LIMIT,
+restart the agent loop instead of sliding the
+window. Tell the model the task, that the run is
+restarting, and the last script that ran. Maybe
+add a CLI arg to enable this.
+
+4) restart CLI tool
+
+Try a restart CLI the model can call to restart
+the agentic loop. Put it on PATH the same way as
+edit. Show the model the amount of context
+currently used, so it can choose when to restart.
+After the script, reset the loop and tell the
+model the task and that the run is restarting.
+
+5) Show context used
+
+After a script, print the context used and
+SSA_LIMIT with the output and the exit code. Show
+that on the terminal and in the next user turn,
+so a person and the model can see the window
+fill. Count the full message history, before the
+sliding window drops old turns. The model can
+then choose to restart.
+
+6) Show prompt count
+
+After a script, print the prompt count and
+SSA_PROMPTS with the output and the exit code.
+Show that on the terminal and in the next user
+turn, so a person and the model can see how close
+the run is to the prompt limit. The model can
+then finish before the run stops. When
+SSA_PROMPTS is 0, say there is no prompt limit.
+
+7) First-turn context script
+
+Try an SSA_ setting whose value is a script. Run
+it to build the first user turn, after the OS and
+directory lines. Keep stdin as a one-shot dump.
+On restart, run the script again so the new first
+turn shows the files as they are then. Do not
+replay the original stdin. Unset SSA_KEY first.
+A nonzero exit stops the run. Log the script and
+its output. The name is SSA_ and one word, such
+as SSA_SEED.
+
+8) Maybe add -h back for help
+
+Help is README.md, outside the program. ssa has
+no -h. Maybe add -h back so a person can print
+the flags, the settings, and how to run without
+opening README. Keep the text short, and decide
+whether README stays the full help or -h becomes
+the help.
+
+9) Keep all turns and restart when full
+
+Keep every turn. Do not slide the context window
+or drop old messages. When the next request
+would pass SSA_LIMIT, restart the agent loop.
+Tell the model the task, that the run is
+restarting, and the last script that ran. A full
+window is handled by restart, not by dropping
+history.
+
+10) Look for simpler and shorter code
+
+Read the whole code base: ssa, AGENTS.md,
+README.md, the launchers, and scriptsThatUseSsa.
+Find ways to make the project simpler and
+shorter. Add each finding as a task in plan.txt.
+Leave the code as it is while collecting them.
+
+11) Set up this Windows laptop for tests
+
+This laptop has no models and no llama-server.
+Git Bash is here. jq is installed and may not be
+on PATH. The launchers still point at /mnt/ssd.
+
+Set up Git Bash so ssa can run: PATH for jq,
+curl, and the other tools. Then a model path:
+cloud with SSA_URL and SSA_KEY, or llama-server
+plus a GGUF file.
+
+Maybe add a launcher that exports the Windows
+settings and calls ssa, the same way qwen2,
+gemma, and ds do. Keep it a settings file. Do
+not add a native Windows harness.

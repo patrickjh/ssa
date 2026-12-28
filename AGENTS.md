@@ -22,12 +22,14 @@ columns. Edit it in place.
 ```
 ssa
 ├── AGENTS.md
-├── README.md   # help, outside the program
-├── plan.txt    # open work
-├── ssa         # the program
-├── qwen2       # local launcher
-├── gemma       # local launcher
-└── ds          # local launcher
+├── README.md              # help, outside the program
+├── plan.txt               # open work
+├── ssa                    # the program
+└── scriptsThatUseSsa
+    ├── qwen2              # local launcher
+    ├── gemma              # local launcher
+    ├── ds                 # cloud launcher
+    └── ssa-multi          # shared local server, then ssa
 ```
 
 `README.md` is the help. Keep it short: how to run,
@@ -36,55 +38,51 @@ the program into `README.md` beyond what a person needs
 to run it. Update `README.md` when a setting's meaning
 would otherwise be unclear.
 
-`qwen2`, `gemma`, and `ds` export settings, then call
-`ssa`. They are not the product. Do not add flags or
-behavior to them. Edit the file to change a setting.
+`qwen2`, `gemma`, `ds`, and `ssa-multi` export settings,
+then call `ssa`. They are not the product. Do not add
+flags or behavior to them. Edit the file to change a
+setting. The no new flags rule covers these launchers.
 
-`ssa` takes `-v`, `-y`, `-m`, and `-a`, then the task
-words. `-v` sets `SSA_VERBOSE=1`. `-y` sets `SSA_YES=1`.
-`-m` sets `SSA_MODEL`. `-a` sets `SSA_AGENT=1`. `--` ends
-the flags, so a task can start with a dash. No other
-flag. No `-h`.
+`ssa` takes `-v`, `-y`, and `-m`, then the task words.
+`-v` sets `SSA_VERBOSE=1`. `-y` sets `SSA_YES=1`. `-m`
+sets `SSA_MODEL`. `--` ends the flags, so a task can
+start with a dash. No other flag. No `-h`. No `-a`.
 
 ## The program
 
 `ssa` POSTs an OpenAI-style chat body with `curl` and
 reads the reply with `jq`. It needs `curl` and `jq` on
-`PATH`. `SSA_MODEL` is required. When that value names a
-file, `ssa` also needs `llama-server` and starts it. Any
-other model name uses `SSA_URL`. `SSA_KEY` is the bearer
-token when the provider needs one.
+`PATH`. `jq` must support `--rawfile`. `SSA_MODEL` is
+required. When that value names a file, `ssa` also needs
+`llama-server` and starts it. Any other model name uses
+`SSA_URL`. `SSA_KEY` is the bearer token when the
+provider needs one.
 
 Each setting is `SSA_` and one word. The on/off settings
-are `0` or `1`. Scripts default to on. Edits and chat
-default to off. All three at 0 is an error.
+are `0` or `1`.
 
-The default path is one reply. A script or an edit is
-shown, then the menu is `[Y]es [N]o [Q]uit`. The
-answers are `y`, `n`, and `q`. Yes runs a script with
-`sh -c`. The terminal is its standard input, or
-`/dev/null` when there is no terminal. The run returns
-that exit code. No asks for a note and sends it as the
-next user message. Quit exits 0. `# complete` is an ordinary
-comment. There is no prompt limit.
+A run is always an agent loop. A script is shown, then
+the menu is `[Y]es [N]o [Q]uit`. The answers are `y`,
+`n`, and `q`. Yes runs a script with `sh -c`. Standard
+input is `/dev/null`. The output and the exit code go
+back as the next user turn. No asks for a note and sends
+that the script was not run, plus the note, as the next
+user message. Quit exits 0.
 
-`SSA_AGENT=1` keeps going until `# complete` is the
-whole reply, or the last line of a script that exits 0,
-or `SSA_PROMPTS` is hit. The default is 20. A value of
-0 means no limit. The count applies only on this path.
-Yes runs with `/dev/null` as standard input and sends
-the output and the exit code back.
+The loop keeps going until a script calls `finish` and
+exits 0, or `SSA_PROMPTS` is hit. The default is 20. A
+value of 0 means no limit. A model that leaves `finish`
+out just gets another turn, so the loop does not depend
+on it.
 
-A reply is a script when scripts are on and no enabled
-marker matches. The markers are `# edit file: PATH` and
-`# chat`. With scripts off, a non-marker reply is sent
-back as `invalid script` on both paths. On the agent
-path, a non-marker reply that `sh -n` rejects is sent
-back the same way. `sh -n` accepts a sentence the shell
-can run. Do not add a prose check or fence unwrapping.
-A bad edit or an empty chat is sent back on both paths,
-with no menu. On the default path those retries have no
-prompt limit.
+Every reply is a script. `edit`, `ask`, and `finish` are
+injected into that script. `edit` changes an existing
+file by exact search and replace. `ask` reads one line
+from `/dev/tty`. `finish` sends `USR2` to the saved pid
+and exits 0. A reply that `sh -n` rejects is sent back
+as `invalid script`. `sh -n` accepts a sentence the
+shell can run. Do not add a prose check or fence
+unwrapping. Those retries count toward `SSA_PROMPTS`.
 
 There is no `# write`. A model that must create a file
 uses a quoted heredoc inside a script.
@@ -97,21 +95,27 @@ picks `20000 + (pid % 10000)` and tries the next port
 up to 10 times. A set port that already answers stops
 the run. Do not attach to that server. The server
 stops on the way out. Its text goes into the log. With
-`SSA_VERBOSE=1` it is also printed.
+`SSA_VERBOSE=1` it is also printed. `SSA_WAIT` is the
+real seconds to wait for `/health`. The default is 240.
 
-`SSA_REASONING` sets `reasoning_effort` in the body.
-`0`, `off`, or `none` sends `none`. `1` or `on` omits
-the field. Any other word is the effort. A server flag
-such as `--reasoning off` belongs in `SSA_FLAGS`.
-`SSA_JSON` is merged after that field, so its keys
-override it. `model` and `messages` from `ssa` still
-win. `ssa` reads the reply text only. The raw response
-stays in the log. Do not strip a thinking trace, and
-do not send a format error for a thinking tag.
+`SSA_REASONING` is the `reasoning_effort` word sent in
+the body. The default is `none`. Any other non-empty
+word is passed through. Empty is an error. The field is
+always sent. A server flag such as `--reasoning off`
+belongs in `SSA_FLAGS`. `SSA_JSON` is merged after that
+field, so its keys override it. `model` and `messages`
+from `ssa` still win. `ssa` reads the reply text only.
+The raw response stays in the log. Do not strip a
+thinking trace, and do not send a format error for a
+thinking tag.
 
 A run creates one JSON log. That log cannot be turned
 off. The bearer token is not written to the log.
 `SSA_KEY` is unset before `sh -c`.
+
+The task is in the first user turn, with the operating
+system, directory, and any stdin text. The system
+prompt is the instructions, plus `SSA_EXTRA` when set.
 
 ## Real turns
 
@@ -134,11 +138,10 @@ such as `# end`. A stop marker the model must remember
 is not a boundary; the tool's own prompt or end of
 message is.
 
-`# complete` as the last line of a script is not a
-boundary. On the agent path it is a shortcut the model
-may take after a script exits 0. A model that leaves it
-out just gets another turn, so the loop does not depend
-on it. On the default path it is a comment.
+`finish` is how the model stops the loop after a
+script. The harness still ends a turn at the end of
+the reply, and it still stops at `SSA_PROMPTS`. A
+model that leaves `finish` out just gets another turn.
 
 ## Boundaries
 
@@ -146,8 +149,7 @@ Keep the product surface to `ssa`. Help is `README.md`,
 outside the program. This repo has no tests. Do not add
 `bin/` or `libexec/`. Do not invent flags or env vars
 for things the caller's shell can do (`cd`, `export`,
-redirects). The only flags are `-v`, `-y`, `-m`, and
-`-a`.
+redirects). The only flags are `-v`, `-y`, and `-m`.
 
 `PID` is set once at startup. Do not replace it with
 `$$` inside a pipeline subshell.
@@ -199,14 +201,16 @@ stream off the drive.
 
 Kept out of `ssa`: JSON tool calls. A tools array on
 the request. A second edit shape (unified diff). Fence
-unwrapping. A `# write` marker. A chunk-file compare
-protocol. Thinking left on, with the trace stripped
-from history. An end-of-run review. Splitting the
-program into lib or bin. A second program that starts
-the server. A fresh llama-server process on every
-turn. A native Windows harness. Capping action output.
-Script output is appended in full. A long command can
-fill the context. A `-r` flag. A `-h` flag.
+unwrapping. A `# write` marker. A `# edit` marker. A
+`# chat` marker. A `# complete` marker. A chunk-file
+compare protocol. Thinking left on, with the trace
+stripped from history. An end-of-run review. Splitting
+the program into lib or bin. A second program that
+starts the server. A fresh llama-server process on
+every turn. A native Windows harness. Capping action
+output. Script output is appended in full. A long
+command can fill the context. A `-r` flag. A `-a`
+flag. A `-h` flag.
 
 `ssa` uses `curl` for the model call. Leave that in
 `ssa`.
@@ -265,10 +269,9 @@ Every user-facing setting is an environment variable
 settings in `README.md`. Internal run state is not a
 setting.
 
-`ssa` takes `-v`, `-y`, `-m`, and `-a` before the
-task. Those set `SSA_VERBOSE`, `SSA_YES`, `SSA_MODEL`,
-and `SSA_AGENT`. `--` ends the flags. Do not add any
-other flag.
+`ssa` takes `-v`, `-y`, and `-m` before the task.
+Those set `SSA_VERBOSE`, `SSA_YES`, and `SSA_MODEL`.
+`--` ends the flags. Do not add any other flag.
 
 ### Error messages
 
@@ -280,7 +283,7 @@ mislead:
 
 - Internal harness failures (log setup, a bad response).
 - Missing OS tools on `PATH` (`llama-server`, `curl`,
-  `jq`, `head`, …). Name the tool and say it was not
+  `jq`, `cat`, …). Name the tool and say it was not
   found on `PATH`.
 - Failures outside the harness (missing model file,
   llama-server exits, `curl` fails).
@@ -352,8 +355,8 @@ of the same caller, keep call order.
 
 Do not add flags or env vars for behavior the caller's
 shell can handle in one line at the call site. `-v`,
-`-y`, `-m`, and `-a` are the exception. Do not add
-flags beyond those.
+`-y`, and `-m` are the exception. Do not add flags
+beyond those.
 
 | Need                    | Shell, not the agent            |
 |-------------------------|---------------------------------|
@@ -364,10 +367,9 @@ flags beyond those.
 | Repeated invalid replies | Ctrl-C, `timeout`, or `ulimit -t` |
 | Repeat for many tasks   | `for task in …; do …; done`     |
 
-An invalid script, a bad edit, or an empty chat is
-sent back and the loop continues. Do not add a second
-count. `ssa` already stops at `SSA_PROMPTS` when
-`SSA_AGENT` is 1. llama-server output follows
+An invalid script is sent back and the loop continues.
+Do not add a second count. `ssa` already stops at
+`SSA_PROMPTS`. llama-server output follows
 `SSA_VERBOSE`, so `2>run.log` includes it only with
 `-v`.
 

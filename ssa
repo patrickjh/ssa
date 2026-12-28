@@ -1,13 +1,10 @@
 #!/bin/sh
 # ssa — one POSIX sh file.
-# Help is README.md. Flags are -v, -y, -m, and -a. No -h.
+# Help is README.md. Flags are -v, -y, and -m. No -h.
 
 set -u
 
 # Users can set
-SSA_AGENT="${SSA_AGENT:-0}"
-SSA_CHAT="${SSA_CHAT:-0}"
-SSA_EDITS="${SSA_EDITS:-0}"
 SSA_EXTRA="${SSA_EXTRA:-}"
 SSA_FLAGS="${SSA_FLAGS:-}"
 SSA_JSON="${SSA_JSON:-}"
@@ -17,11 +14,10 @@ SSA_LOGS="${SSA_LOGS:-${TMPDIR:-/tmp}}"
 SSA_MODEL="${SSA_MODEL:-}"
 SSA_PORT="${SSA_PORT:-}"
 SSA_PROMPTS="${SSA_PROMPTS:-20}"
-SSA_REASONING="${SSA_REASONING:-0}"
-SSA_SCRIPTS="${SSA_SCRIPTS:-1}"
+SSA_REASONING="${SSA_REASONING:-none}"
 SSA_URL="${SSA_URL:-}"
 SSA_VERBOSE="${SSA_VERBOSE:-0}"
-SSA_WAIT="${SSA_WAIT:-120}"
+SSA_WAIT="${SSA_WAIT:-240}"
 SSA_YES="${SSA_YES:-0}"
 
 # Internal
@@ -31,12 +27,9 @@ ACTION_OUTPUT=""
 ANSWER=""
 BASE=0
 COMMAND=""
-COUNT=0
 CURL_RESPONSE=""
-EDIT_AWK_MESSAGE=""
-EDIT_PATH=""
+FINISH_REQUESTED=0
 JQ_BINARY_FLAG=""
-LAST_LINE=""
 LOG_FILE=""
 LOOP_STATUS=""
 MENU=""
@@ -55,165 +48,79 @@ STDIN_TEXT=""
 TASK=""
 TRY=0
 UPDATED_LOG=""
+WAIT_START=""
 
-PROMPT_SCRIPT='A user is asking you to use POSIX sh to help with a task.
-Your response may be sent directly to sh -c so reply with a script only.'
+PROMPT='A user is asking you to use POSIX sh to help with a task.
+Your responses may be sent directly to sh -c so reply with a script only.
+You may work on this task over multiple turns in an agentic loop.
+After we run the script you reply with, the next user message is the output
+of running that script along with the exit code so you can see the results.
+The loop continues until you call finish.
+Use the "finish" command when the task is done.
+If you leave finish out, the run keeps going
+and uses the remaining prompts.
 
-PROMPT_OPEN='You help users solve tasks with your replies.
-Continue from your last reply with one format below.'
-
-PROMPT_SHAPES='A script reply is a POSIX sh program. Each one is a new process.
-Example:
-
-# reasoning: look at the files in the folder
-ls -la'
-
-PROMPT_RULES='Put reasoning in # comments.
+Put reasoning in # comments.
 No markdown fences, no thinking tags.
-If the task is ambiguous,
-pick the usual form and name the assumption in a # comment.
+If the task is not clear use the "ask" command to ask the user questions.
 If the task can be done by printing, print.
 Create or change a file only when the task needs that file.
-Write files using quoted heredocs to avoid issues.'
+Create a new file with a quoted heredoc.
+Change an existing file with the "edit" command.
 
-PROMPT_EDIT='An edit request is "# edit file: PATH" then one SEARCH/REPLACE.
-The search block must not be empty and must match exactly once.
-A search or replace line must not be exactly ======= or
->>>>>>> REPLACE. Prefer this for edits over sed and other POSIX
-tools because this has no quoting issues. Example:
+We have added a few commands to make this easier.
 
-# reasoning: edit the hello.txt file
-# edit file: hello.txt
-<<<<<<< SEARCH
-hello
-=======
-hello
-world
->>>>>>> REPLACE'
+The "edit" command is a search and replace tool to change an existing file.
 
-PROMPT_CHAT='A chat request is "# chat" then text for the user. The next
-user turn is the line the user wrote, or "The user sent no text."
+Syntax:
+edit -f PATH -s SEARCH -r REPLACE
+
+SEARCH must be non-empty and match text in the file exactly once,
+as exact text. REPLACE may be empty, which deletes SEARCH in the file.
+Quote SEARCH and REPLACE so the shell keeps each as one word.
 Example:
 
-# reasoning: the path was not in the task
-# chat
-Which file should I edit?'
+# reasoning: edit the hello.txt file
+edit -f hello.txt -s "hello" -r "hello
+world"
 
-PROMPT_AGENT='You can work on the task over multiple turns.
-After a reply is applied, the next user message is the result.
-When the task is done, make # complete the whole reply, or the
-last line of a script. The run ends on the whole reply, or when
-that script exits 0.'
+The "ask" command asks the user one question and waits for a response.
+It prints the question and the answer on stdout:
+ask question: ...
+ask answer: ...
+The answer shows up on the next turn.
+Use ask when a needed fact is missing.
+Quote the question so the shell keeps it as one word.
 
-EDIT_AWK='
-function fail(message) {
-    print message
-    fail_called = 1
-    exit 1
-}
+Example:
 
-function load_file(line, total, status) {
-    if (ENVIRON["FILE_SIZE"] == "") fail("cannot read file")
-    file_lines_count = 0
-    while ((status = (getline line < ENVIRON["EDIT_PATH"])) > 0) {
-        file_lines_count++
-        file_array[file_lines_count] = line
-        if (file_lines_count > 1) total++
-        total += length(line)
-    }
-    close(ENVIRON["EDIT_PATH"])
-    if (status < 0) fail("cannot read file")
-    if (file_lines_count == 0) return
-    if (total + 1 == ENVIRON["FILE_SIZE"] + 0) file_has_final_newline = 1
-    else if (total != ENVIRON["FILE_SIZE"] + 0) fail("cannot read file")
-}
+# reasoning: the task did not name the file
+ask "Which file should I change?"
 
-function require_one_match(count, start, offset) {
-    count = 0
-    for (start = 1; \
-        start <= file_lines_count - search_count + 1; start++) {
-        for (offset = 1; offset <= search_count; offset++)
-            if (file_array[start + offset - 1] != search_array[offset]) break
-        if (offset > search_count) {
-            count++
-            match_at = start
-        }
-    }
-    if (count != 1) fail("search block matched " count " times (need 1)")
-}
+To send text to the user, just write to stdout.
 
-function write_line(text) {
-    if (wrote_line) printf("\n") > ENVIRON["EDIT_PATH"]
-    printf("%s", text) > ENVIRON["EDIT_PATH"]
-    wrote_line = 1
-}
+Example:
 
-function apply_edit(number, offset) {
-    printf("") > ENVIRON["EDIT_PATH"]
-    for (number = 1; number <= file_lines_count; number++) {
-        if (number != match_at) {
-            write_line(file_array[number])
-            continue
-        }
-        for (offset = 1; offset <= replace_count; offset++)
-            write_line(replace_array[offset])
-        number += search_count - 1
-    }
-    if (file_has_final_newline && wrote_line)
-        printf("\n") > ENVIRON["EDIT_PATH"]
-    if (close(ENVIRON["EDIT_PATH"]) != 0) fail("cannot write file")
-}
+# reasoning: say what this script is doing
+echo "looking at files"
 
-replace_found && $0 !~ /^[[:space:]]*$/ { bad = 1 }
+The "finish" command is the only way to stop the agent loop
+when the task is done. Call it when the work is done.
+If you skip it, the next turn runs even after a successful script.
+You can chain this with other commands to only exit on success.
 
-edit_at && NR != edit_at + 1 && !middle_found && $0 != "=======" {
-    search_count++
-    search_array[search_count] = $0
-}
+Example:
 
-middle_found && !replace_found && $0 != ">>>>>>> REPLACE" {
-    replace_count++
-    replace_array[replace_count] = $0
-}
-
-!search_found && /^# edit file: ./ {
-    if (edit_at) bad = 1
-    edit_at = NR
-}
-
-!search_found && /^<<<<<<< SEARCH$/ {
-    if (!edit_at || NR != edit_at + 1) bad = 1
-    search_found = 1
-}
-
-$0 == "=======" {
-    if (!edit_at || !search_found || middle_found) bad = 1
-    middle_found = 1
-}
-
-$0 == ">>>>>>> REPLACE" {
-    if (!edit_at || !search_found || !middle_found) bad = 1
-    replace_found = 1
-}
-
-END {
-    if (fail_called) exit 1
-    if (bad || !replace_found) fail("edit format is wrong")
-    if (search_count == 0) fail("search block is empty")
-    if (ENVIRON["EDIT_CHECK"] == "1") exit 0
-    load_file()
-    require_one_match()
-    apply_edit()
-}
-'
+# reasoning: the file is ready
+cat hello.txt && finish'
 
 # Pin messages 0 and 1 (system, first user). Drop the oldest
 # assistant/user pair while content length is over budget and a
 # pair remains after the newest one. Budget 0 sends every turn.
 CONTEXT_WINDOW_JQ='
-def nbytes: map(.content | length) | add // 0;
+def character_count: map(.content | length) | add // 0;
 def drop_pair: .[0:2] + .[4:];
-def over: nbytes > $budget;
+def over: character_count > $budget;
 def droppable: length > 4 and .[1].role != .[4].role;
 (.messages | if $budget == 0 then .
     else until((over | not) or (droppable | not); drop_pair)
@@ -221,8 +128,185 @@ def droppable: length > 4 and .[1].role != .[4].role;
 | $extra + $request + {model: $model, messages: $kept}
 '
 
+EDIT_FUNCTION=$(cat <<'EOF'
+edit() (
+    set -u
+
+    FILE=""
+    SEARCH=""
+    REPLACE=""
+    REPLACE_SET=0
+    JQ_BINARY_FLAG=""
+    RESULT=""
+    STATUS=""
+
+    while [ $# -gt 0 ]; do
+        case $1 in
+            -f)
+                shift
+                [ $# -gt 0 ] || {
+                    printf '%s\n' "edit: -f needs a file" >&2
+                    exit 1
+                }
+                FILE=$1
+                ;;
+            -s)
+                shift
+                [ $# -gt 0 ] || {
+                    printf '%s\n' "edit: -s needs a search string" >&2
+                    exit 1
+                }
+                SEARCH=$1
+                ;;
+            -r)
+                shift
+                [ $# -gt 0 ] || {
+                    printf '%s\n' "edit: -r needs a replace string" >&2
+                    exit 1
+                }
+                REPLACE=$1
+                REPLACE_SET=1
+                ;;
+            --) shift; break ;;
+            -*)
+                printf '%s\n' "edit: unknown flag $1" >&2
+                exit 1
+                ;;
+            *)
+                printf '%s\n' "edit: unexpected argument $1" >&2
+                exit 1
+                ;;
+        esac
+        shift
+    done
+
+    if [ $# -gt 0 ]; then
+        printf '%s\n' "edit: unexpected argument $1" >&2
+        exit 1
+    fi
+    if [ -z "$FILE" ]; then
+        printf '%s\n' "edit: -f needs a file" >&2
+        exit 1
+    fi
+    if [ -z "$SEARCH" ]; then
+        printf '%s\n' "edit: -s needs a search string" >&2
+        exit 1
+    fi
+    if [ "$REPLACE_SET" != 1 ]; then
+        printf '%s\n' "edit: -r needs a replace string" >&2
+        exit 1
+    fi
+    if [ ! -f "$FILE" ]; then
+        printf '%s\n' "edit: $FILE: cannot read file" >&2
+        exit 1
+    fi
+
+    command -v jq >/dev/null 2>&1 || {
+        printf '%s\n' "edit: jq not found on PATH" >&2
+        exit 1
+    }
+    if jq -b -n '""' >/dev/null 2>&1; then
+        JQ_BINARY_FLAG="-b"
+    fi
+
+    # A final dot keeps the file trailing newlines through the shell.
+    # shellcheck disable=SC2086
+    RESULT=$(jq $JQ_BINARY_FLAG -n -rj \
+        --rawfile file "$FILE" \
+        --arg old "$SEARCH" \
+        --arg new "$REPLACE" \
+        '
+        ($file | split($old)) as $parts
+        | if ($parts | length) == 2 then
+            "ok\n" + $parts[0] + $new + $parts[1] + "."
+          else
+            "err\nsearch matched \($parts | length - 1) times (need 1)"
+          end
+        ' 2>&1) || {
+        if [ -n "$RESULT" ]; then
+            printf '%s\n' "edit: $FILE: $RESULT" >&2
+        else
+            printf '%s\n' "edit: $FILE: edit command failed" >&2
+        fi
+        exit 1
+    }
+
+    STATUS=$(printf '%s\n' "$RESULT" | sed -n '1p')
+    if [ "$STATUS" = ok ]; then
+        # ${BODY%.} drops the final dot that kept trailing newlines.
+        BODY=$(printf '%s\n' "$RESULT" | sed '1d')
+        if ! printf '%s' "${BODY%.}" >"$FILE"; then
+            printf '%s\n' "edit: $FILE: cannot write file" >&2
+            exit 1
+        fi
+        printf '%s\n' "edited file: $FILE"
+        exit 0
+    fi
+    if [ "$STATUS" = err ]; then
+        printf '%s\n' "edit: $FILE: $(printf '%s\n' "$RESULT" | sed '1d')" >&2
+        exit 1
+    fi
+    printf '%s\n' "edit: $FILE: $RESULT" >&2
+    exit 1
+)
+EOF
+)
+
+ASK_FUNCTION=$(cat <<'EOF'
+ask() (
+    set -u
+
+    ANSWER=""
+    NO_ANSWER="ask: no terminal, so the user cannot answer.
+Pick a usual form and continue."
+    QUESTION=""
+
+    clean_line() {
+        printf '%s' "$1" | tr '\n' '?' |
+            sed -e "s/$(printf '\r')/\\\\r/g" |
+            sed -e "s/$(printf '\033')/\\\\e/g" |
+            sed -e "s/[^[:print:]$(printf '\t')]/?/g"
+    }
+
+    if [ $# -lt 1 ]; then
+        printf '%s\n' "ask: needs a question" >&2
+        exit 1
+    fi
+    QUESTION="$*"
+    if [ -z "$QUESTION" ]; then
+        printf '%s\n' "ask: needs a question" >&2
+        exit 1
+    fi
+    QUESTION=$(clean_line "$QUESTION") || exit 1
+    if ! ( exec </dev/tty >/dev/tty ) 2>/dev/null; then
+        printf '%s\n' "$NO_ANSWER" >&2
+        exit 1
+    fi
+    printf '%s\n' "$QUESTION" >/dev/tty || {
+        printf '%s\n' "$NO_ANSWER" >&2
+        exit 1
+    }
+    IFS= read -r ANSWER </dev/tty || {
+        printf '%s\n' "$NO_ANSWER" >&2
+        exit 1
+    }
+    ANSWER=$(clean_line "$ANSWER") || exit 1
+    if [ -z "$ANSWER" ]; then
+        ANSWER="The user sent no text."
+    fi
+    printf 'ask question: %s\n' "$QUESTION"
+    printf 'ask answer: %s\n' "$ANSWER"
+)
+EOF
+)
+
+FINISH_FUNCTION="finish() {
+    kill -USR2 $PID || exit 1
+    exit 0
+}"
+
 main() {
-    trap 'stop_server; exit 1' USR1
+    trap 'FINISH_REQUESTED=1' USR2
     trap 'stop_server; exit 129' HUP
     trap 'stop_server; exit 130' INT
     trap 'stop_server; exit 143' TERM
@@ -241,7 +325,6 @@ main() {
 read_command_line() {
     while [ $# -gt 0 ]; do
         case $1 in
-            -a) SSA_AGENT=1 ;;
             -v) SSA_VERBOSE=1 ;;
             -y) SSA_YES=1 ;;
             -m) shift
@@ -261,22 +344,15 @@ check_can_run() {
     [ -n "$TASK" ] || die "task not found on CLI"
     check_number "$SSA_LIMIT" "SSA_LIMIT"
     check_number "$SSA_PROMPTS" "SSA_PROMPTS"
-    check_zero_or_one "$SSA_AGENT" "SSA_AGENT"
-    check_zero_or_one "$SSA_CHAT" "SSA_CHAT"
-    check_zero_or_one "$SSA_EDITS" "SSA_EDITS"
-    check_zero_or_one "$SSA_SCRIPTS" "SSA_SCRIPTS"
     check_zero_or_one "$SSA_VERBOSE" "SSA_VERBOSE"
     check_zero_or_one "$SSA_YES" "SSA_YES"
     [ -n "$SSA_REASONING" ] || die "invalid SSA_REASONING"
     check_log_folder
     [ -n "$SSA_MODEL" ] || die "SSA_MODEL not set"
     check_commands
+    check_jq_rawfile
     check_json
     check_terminal
-    if [ "$SSA_SCRIPTS" = 0 ] && [ "$SSA_EDITS" = 0 ] &&
-        [ "$SSA_CHAT" = 0 ]; then
-        die "SSA_SCRIPTS, SSA_EDITS, and SSA_CHAT are 0"
-    fi
 }
 
 check_zero_or_one() {
@@ -290,11 +366,16 @@ check_log_folder() {
 }
 
 check_commands() {
-    for COMMAND in awk curl date grep head jq rm sed tr wc
+    for COMMAND in cat curl date grep jq od rm sed tr
     do
         command -v "$COMMAND" >/dev/null 2>&1 ||
             die "$COMMAND not found on PATH"
     done
+}
+
+check_jq_rawfile() {
+    jq -n --rawfile unused /dev/null '""' >/dev/null 2>&1 ||
+        die "jq --rawfile not supported"
 }
 
 check_json() {
@@ -306,7 +387,6 @@ check_json() {
 check_terminal() {
     if ( exec </dev/tty ) 2>/dev/null; then return; fi
     if [ "$SSA_YES" = 0 ]; then die "need /dev/tty or set SSA_YES=1"; fi
-    SSA_CHAT=0
 }
 
 setup_jq_binary_flag() {
@@ -364,7 +444,10 @@ check_local_commands() {
 }
 
 check_number() {
-    case $1 in ''|*[!0-9]*) die "invalid $2" ;; esac
+    case $1 in
+        0) ;;
+        0?*|''|*[!0-9]*) die "invalid $2" ;;
+    esac
 }
 
 choose_port() {
@@ -435,7 +518,7 @@ save_server_text() {
 }
 
 wait_for_server() {
-    COUNT=0
+    WAIT_START=$(date +%s) || die "cannot read time"
     while :; do
         if [ -z "$SERVER_PID" ]; then
             read_server_pid
@@ -445,10 +528,10 @@ wait_for_server() {
             verbose "server is up"
             return
         fi
-        if [ "$COUNT" -ge "$SSA_WAIT" ]; then
-            die "llama-server did not answer in $SSA_WAIT seconds"
+        if [ $(( $(date +%s) - WAIT_START )) -ge "$SSA_WAIT" ]; then
+            die "llama-server did not answer in $SSA_WAIT seconds." \
+                "Raise SSA_WAIT to fix."
         fi
-        COUNT=$((COUNT + 1))
         sleep 1
     done
 }
@@ -477,9 +560,6 @@ setup_run() {
 
 log_settings() {
     save_log --arg settings "$(printf '%s\n' \
-        "SSA_AGENT=$SSA_AGENT" \
-        "SSA_CHAT=$SSA_CHAT" \
-        "SSA_EDITS=$SSA_EDITS" \
         "SSA_EXTRA=$SSA_EXTRA" \
         "SSA_FLAGS=$SSA_FLAGS" \
         "SSA_JSON=$SSA_JSON" \
@@ -489,7 +569,6 @@ log_settings() {
         "SSA_PORT=$SSA_PORT" \
         "SSA_PROMPTS=$SSA_PROMPTS" \
         "SSA_REASONING=$SSA_REASONING" \
-        "SSA_SCRIPTS=$SSA_SCRIPTS" \
         "SSA_URL=$SSA_URL" \
         "SSA_VERBOSE=$SSA_VERBOSE" \
         "SSA_WAIT=$SSA_WAIT" \
@@ -511,25 +590,14 @@ setup_messages() {
 }
 
 build_system_prompt() {
-    if [ "$SSA_SCRIPTS" = 1 ] && [ "$SSA_EDITS" = 0 ] && [ "$SSA_CHAT" = 0 ]
-    then
-        printf '%s\n\n' "$PROMPT_SCRIPT"
-    else
-        printf '%s\n\n' "$PROMPT_OPEN"
-        if [ "$SSA_SCRIPTS" = 1 ]; then printf '%s\n\n' "$PROMPT_SHAPES"; fi
-    fi
-    printf '%s\n\n' "$PROMPT_RULES"
-    if [ "$SSA_EDITS" = 1 ]; then printf '%s\n\n' "$PROMPT_EDIT"; fi
-    if [ "$SSA_CHAT" = 1 ]; then printf '%s\n\n' "$PROMPT_CHAT"; fi
-    if [ "$SSA_AGENT" = 1 ]; then printf '%s\n\n' "$PROMPT_AGENT"; fi
+    printf '%s\n\n' "$PROMPT"
     if [ -n "$SSA_EXTRA" ]; then printf '%s\n\n' "$SSA_EXTRA"; fi
-    printf 'The task for this run:\n%s\n' "$TASK"
 }
 
 build_context() {
     OS_NAME=$(uname -srm 2>/dev/null) || OS_NAME="unknown"
-    printf 'Operating system: %s\nDirectory: %s\n' \
-        "$OS_NAME" "$(pwd)"
+    printf 'The task for this run:\n%s\n\n' "$TASK"
+    printf 'Operating system: %s\nDirectory: %s\n' "$OS_NAME" "$(pwd)"
     if [ -n "$STDIN_TEXT" ]; then printf '\n%s\n' "$STDIN_TEXT"; fi
 }
 
@@ -537,20 +605,15 @@ run_turns() {
     while :; do
         PROMPT_COUNTER=$((PROMPT_COUNTER + 1))
         verbose "prompt $PROMPT_COUNTER"
-        if [ "$SSA_AGENT" = 1 ] && over_prompt_limit; then
+        if over_prompt_limit; then
             LOOP_STATUS="hit max"
             return
         fi
         call_model
-        if [ "$SSA_AGENT" = 1 ] &&
-            [ "$(printf '%s\n' "$REPLY" | grep .)" = "# complete" ]
-        then
-            verbose "reply: complete"
-            LOOP_STATUS=done
+        dispatch_reply
+        if [ "$LOOP_STATUS" = done ] || [ "$LOOP_STATUS" = quit ]; then
             return
         fi
-        dispatch_reply
-        [ "$LOOP_STATUS" = done ] || [ "$LOOP_STATUS" = quit ] && return
     done
 }
 
@@ -582,16 +645,10 @@ save_log() {
 }
 
 reasoning_extra() {
-    case $SSA_REASONING in
-        0|off|none) printf '%s\n' '{"reasoning_effort":"none"}' ;;
-        1|on) printf '%s\n' '{}' ;;
-        *)
-            # shellcheck disable=SC2086
-            jq $JQ_BINARY_FLAG -cn \
-                --arg value "$SSA_REASONING" \
-                '{reasoning_effort:$value}'
-            ;;
-    esac
+    # shellcheck disable=SC2086
+    jq $JQ_BINARY_FLAG -cn \
+        --arg value "$SSA_REASONING" \
+        '{reasoning_effort:$value}'
 }
 
 request_extra() {
@@ -654,106 +711,13 @@ print_reply() {
 }
 
 dispatch_reply() {
-    if reply_starts_edit; then
-        verbose "reply: edit"
-        handle_edit
-    elif reply_starts_chat; then
-        verbose "reply: chat"
-        handle_chat
-    elif [ "$SSA_SCRIPTS" = 0 ] ||
-        { [ "$SSA_AGENT" = 1 ] && ! reply_is_script; }
-    then
+    if ! reply_is_script; then
         verbose "reply: invalid script"
         tell_invalid_script
     else
         verbose "reply: script"
         apply_script_menu
     fi
-}
-
-reply_starts_edit() {
-    if [ "$SSA_EDITS" != 1 ]; then return 1; fi
-    first_action_line | grep -q '^# edit file:'
-}
-
-handle_edit() {
-    EDIT_PATH=$(first_action_line | sed 's/^# edit file: //')
-    if ! edit_format_is_ok >/dev/null; then
-        reject_reply "invalid edit"
-    elif [ ! -f "$EDIT_PATH" ]; then
-        reject_reply "edit failed: $EDIT_PATH: cannot read file"
-    else
-        ask_to_apply || return
-        run_edit_awk
-    fi
-}
-
-edit_format_is_ok() {
-    printf '%s\n' "$REPLY" | EDIT_CHECK=1 LC_ALL=C awk "$EDIT_AWK"
-}
-
-run_edit_awk() {
-    EDIT_AWK_MESSAGE=$(
-        printf '%s\n' "$REPLY" |
-            EDIT_PATH="$EDIT_PATH" \
-            FILE_SIZE="$(wc -c <"$EDIT_PATH" | tr -d '[:space:]')" \
-            LC_ALL=C awk "$EDIT_AWK" 2>&1
-    )
-    if [ $? -eq 0 ]; then
-        ACTION_OUTPUT="edited file: ${EDIT_PATH}
-"
-        ACTION_EXIT=0
-        finish_action
-    elif [ -n "$EDIT_AWK_MESSAGE" ]; then
-        ACTION_OUTPUT="edit failed: ${EDIT_PATH}: ${EDIT_AWK_MESSAGE}
-"
-        ACTION_EXIT=1
-        finish_action
-    else
-        die "edit failed with no error text"
-    fi
-}
-
-reply_starts_chat() {
-    if [ "$SSA_CHAT" != 1 ]; then return 1; fi
-    first_action_line | grep -q '^# chat$'
-}
-
-first_action_line() {
-    printf '%s\n' "$REPLY" | grep -E '^# (edit file:|chat$)' | head -n 1
-}
-
-handle_chat() {
-    if ! action_body '^# chat$' | grep -q '[^[:space:]]'; then
-        reject_reply "the chat was empty"
-    else
-        ask_chat
-    fi
-}
-
-reject_reply() {
-    printf '%s\n\n%s\n' "$1" "$REPLY"
-    ACTION_OUTPUT="$1
-"
-    ACTION_EXIT=1
-    save_turn_output
-    printf '%s\n' "$1" | append_user_text
-}
-
-ask_chat() {
-    printf 'chat from model:\n' >/dev/tty ||
-        die "need /dev/tty or set SSA_CHAT=0"
-    action_body '^# chat$' | sanitize_output >/dev/tty || die "cannot show chat"
-    printf 'your reply: ' >/dev/tty || die "need /dev/tty or set SSA_CHAT=0"
-    IFS= read -r ANSWER </dev/tty || die "need /dev/tty or set SSA_CHAT=0"
-    if [ -z "$ANSWER" ]; then
-        ANSWER="The user sent no text."
-    fi
-    printf '%s\n' "$ANSWER" | append_user_text
-}
-
-action_body() {
-    printf '%s\n' "$REPLY" | sed -n "/$1/,\$p" | sed '1d'
 }
 
 reply_is_script() {
@@ -778,11 +742,7 @@ tell_invalid_script() {
 
 apply_script_menu() {
     if ask_to_apply; then
-        if [ "$SSA_AGENT" = 1 ]; then
-            run_agent_script
-        else
-            run_user_script
-        fi
+        run_script
     fi
 }
 
@@ -813,7 +773,7 @@ sanitize_output() {
 
 ask_menu() {
     while :; do
-        printf 'Apply this? [Y]es [N]o [Q]uit ' >/dev/tty ||
+        printf 'Run this script? [Y]es [N]o [Q]uit ' >/dev/tty ||
             die "need /dev/tty or set SSA_YES=1"
         IFS= read -r ANSWER </dev/tty || die "need /dev/tty or set SSA_YES=1"
         case $ANSWER in
@@ -831,13 +791,18 @@ read_feedback() {
     printf 'feedback: ' >/dev/tty || die "need /dev/tty or set SSA_YES=1"
     IFS= read -r ANSWER </dev/tty || die "need /dev/tty or set SSA_YES=1"
     if [ -z "$ANSWER" ]; then ANSWER="The user sent no text."; fi
-    printf '%s\n' "$ANSWER" | append_user_text
+    printf '%s\n' "User did not allow script to run. Reason:
+$ANSWER" | append_user_text
 }
 
-run_agent_script() {
+run_script() {
+    FINISH_REQUESTED=0
     ACTION_OUTPUT=$(
         unset SSA_KEY
-        sh -c "$REPLY" </dev/null 2>&1
+        sh -c "$EDIT_FUNCTION
+$ASK_FUNCTION
+$FINISH_FUNCTION
+$REPLY" </dev/null 2>&1
         status=$?
         # A final dot keeps the script's trailing newlines.
         printf .
@@ -845,53 +810,32 @@ run_agent_script() {
     )
     store_action_result $?
     finish_action
-    if [ "$ACTION_EXIT" -eq 0 ] && reply_ends_with_complete; then
+    if [ "$ACTION_EXIT" -eq 0 ] && [ "$FINISH_REQUESTED" = 1 ]; then
         LOOP_STATUS=done
     fi
-}
-
-reply_ends_with_complete() {
-    LAST_LINE=$(printf '%s\n' "$REPLY" | grep . | sed -n '$p')
-    [ "$LAST_LINE" = "# complete" ]
-}
-
-run_user_script() {
-    ACTION_OUTPUT=$(
-        unset SSA_KEY
-        if ( exec </dev/tty ) 2>/dev/null; then
-            sh -c "$REPLY" </dev/tty 2>&1
-        else
-            sh -c "$REPLY" </dev/null 2>&1
-        fi
-        status=$?
-        # A final dot keeps the script's trailing newlines.
-        printf .
-        exit $status
-    )
-    store_action_result $?
-    finish_action
 }
 
 store_action_result() {
     ACTION_EXIT=$1
     ACTION_OUTPUT=${ACTION_OUTPUT%.}
-    # shellcheck disable=SC2086
+    if output_is_text; then return; fi
+    ACTION_OUTPUT=$(printf '%s' "$ACTION_OUTPUT" | od -An -tx1) ||
+        die "cannot format binary output"
+}
+
+output_is_text() {
     if printf '%s' "$ACTION_OUTPUT" |
         jq $JQ_BINARY_FLAG -Rs . >/dev/null 2>&1
     then
-        return
+        return 0
     fi
-    ACTION_OUTPUT="output omitted: binary bytes"
+    return 1
 }
 
 finish_action() {
     show_action_output
     save_turn_output
-    if [ "$SSA_AGENT" = 1 ]; then
-        append_action_result
-        return
-    fi
-    LOOP_STATUS=done
+    append_action_result
 }
 
 show_action_output() {
@@ -926,9 +870,6 @@ finish_run() {
     case $LOOP_STATUS in
         done)
             set_log_status done
-            if [ "$SSA_AGENT" = 0 ] && [ "$MENU" = yes ]; then
-                exit "$ACTION_EXIT"
-            fi
             exit 0
             ;;
         quit)
@@ -953,7 +894,6 @@ die() {
     then
         printf 'log file: %s\n' "$LOG_FILE" >&2
     fi
-    if [ -n "${PID:-}" ]; then kill -USR1 "$PID" 2>/dev/null; fi
     exit 1
 }
 
