@@ -12,12 +12,10 @@ SSA_KEY="${SSA_KEY:-}"
 SSA_LIMIT="${SSA_LIMIT:-400000}"
 SSA_LOGS="${SSA_LOGS:-${TMPDIR:-/tmp}}"
 SSA_MODEL="${SSA_MODEL:-}"
-SSA_PORT="${SSA_PORT:-}"
 SSA_PROMPTS="${SSA_PROMPTS:-20}"
 SSA_REASONING="${SSA_REASONING:-none}"
 SSA_URL="${SSA_URL:-}"
 SSA_VERBOSE="${SSA_VERBOSE:-0}"
-SSA_WAIT="${SSA_WAIT:-240}"
 SSA_YES="${SSA_YES:-0}"
 
 # Internal
@@ -48,7 +46,6 @@ STDIN_TEXT=""
 TASK=""
 TRY=0
 UPDATED_LOG=""
-WAIT_START=""
 
 PROMPT='A user is asking you to use POSIX sh to help with a task.
 Your responses may be sent directly to sh -c so reply with a script only.
@@ -434,8 +431,7 @@ choose_model() {
 
 use_local_model() {
     check_local_commands
-    check_number "$SSA_WAIT" "SSA_WAIT"
-    choose_port
+    pick_free_port
     REQUEST_MODEL=local
     SSA_URL="${SERVER_URL}/v1/chat/completions"
     save_log --arg url "$SSA_URL" '.url = $url'
@@ -455,28 +451,6 @@ check_number() {
         0) ;;
         0?*|''|*[!0-9]*) die "invalid $2" ;;
     esac
-}
-
-choose_port() {
-    if [ -n "$SSA_PORT" ]; then
-        use_requested_port
-    else
-        pick_free_port
-    fi
-}
-
-use_requested_port() {
-    check_port_number
-    SERVER_PORT=$SSA_PORT
-    SERVER_URL="http://127.0.0.1:${SERVER_PORT}"
-    if server_answers; then die "SSA_PORT is in use"; fi
-}
-
-check_port_number() {
-    case $SSA_PORT in *[!0-9]*) die "invalid SSA_PORT" ;; esac
-    if [ "$SSA_PORT" -lt 1 ] || [ "$SSA_PORT" -gt 65535 ]; then
-        die "invalid SSA_PORT"
-    fi
 }
 
 pick_free_port() {
@@ -524,7 +498,6 @@ save_server_text() {
 }
 
 wait_for_server() {
-    WAIT_START=$(date +%s) || die "cannot read time"
     while :; do
         if [ -z "$SERVER_PID" ]; then
             read_server_pid
@@ -533,10 +506,6 @@ wait_for_server() {
         elif server_answers; then
             verbose "server is up"
             return
-        fi
-        if [ $(( $(date +%s) - WAIT_START )) -ge "$SSA_WAIT" ]; then
-            die "llama-server did not answer in $SSA_WAIT seconds." \
-                "Raise SSA_WAIT to fix."
         fi
         sleep 1
     done
@@ -572,12 +541,10 @@ log_settings() {
         "SSA_LIMIT=$SSA_LIMIT" \
         "SSA_LOGS=$SSA_LOGS" \
         "SSA_MODEL=$SSA_MODEL" \
-        "SSA_PORT=$SSA_PORT" \
         "SSA_PROMPTS=$SSA_PROMPTS" \
         "SSA_REASONING=$SSA_REASONING" \
         "SSA_URL=$SSA_URL" \
         "SSA_VERBOSE=$SSA_VERBOSE" \
-        "SSA_WAIT=$SSA_WAIT" \
         "SSA_YES=$SSA_YES")" \
         '.settings = $settings'
 }

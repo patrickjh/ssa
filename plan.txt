@@ -171,3 +171,17 @@ exit if it does not. Then ssa can always
 pass -b and drop JQ_BINARY_FLAG. Linux,
 macOS, and WSL can keep older jq. If this
 lands, update README.md.
+
+19) Keep help available offline
+
+A local run can work with the network off.
+README.md is a local file, but a person who
+has only the script cannot read it. Duplicate
+the help. Put a # comment after each setting
+saying what it does, so a person looking at
+the script source can set it. Re-add -h so
+the flags, the settings, and how to run can
+be printed without opening README. This
+overlaps task 8. If this lands, update
+AGENTS.md, because help is now also in the
+program.
