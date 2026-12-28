@@ -55,7 +55,10 @@ Your responses may be sent directly to sh -c so reply with a script only.
 You may work on this task over multiple turns in an agentic loop.
 After we run the script you reply with, the next user message is the output
 of running that script along with the exit code so you can see the results.
+The loop continues until you call finish.
 Use the "finish" command when the task is done.
+If you leave finish out, the run keeps going
+and uses the remaining prompts.
 
 Put reasoning in # comments.
 No markdown fences, no thinking tags.
@@ -101,7 +104,9 @@ Example:
 # reasoning: say what this script is doing
 echo "looking at files"
 
-The "finish" command is how you stop the agent loop when the task is done.
+The "finish" command is the only way to stop the agent loop
+when the task is done. Call it when the work is done.
+If you skip it, the next turn runs even after a successful script.
 You can chain this with other commands to only exit on success.
 
 Example:
@@ -218,7 +223,11 @@ edit() (
             "err\nsearch matched \($parts | length - 1) times (need 1)"
           end
         ' 2>&1) || {
-        printf '%s\n' "edit: $FILE: cannot read file" >&2
+        if [ -n "$RESULT" ]; then
+            printf '%s\n' "edit: $FILE: $RESULT" >&2
+        else
+            printf '%s\n' "edit: $FILE: edit command failed" >&2
+        fi
         exit 1
     }
 
@@ -244,52 +253,50 @@ EOF
 )
 
 ASK_FUNCTION=$(cat <<'EOF'
-ask() {
-    (
-        set -u
+ask() (
+    set -u
 
-        ANSWER=""
-        NO_ANSWER="ask: no terminal, so the user cannot answer.
+    ANSWER=""
+    NO_ANSWER="ask: no terminal, so the user cannot answer.
 Pick a usual form and continue."
-        QUESTION=""
+    QUESTION=""
 
-        clean_line() {
-            printf '%s' "$1" | tr '\n' '?' |
-                sed -e "s/$(printf '\r')/\\\\r/g" |
-                sed -e "s/$(printf '\033')/\\\\e/g" |
-                sed -e "s/[^[:print:]$(printf '\t')]/?/g"
-        }
+    clean_line() {
+        printf '%s' "$1" | tr '\n' '?' |
+            sed -e "s/$(printf '\r')/\\\\r/g" |
+            sed -e "s/$(printf '\033')/\\\\e/g" |
+            sed -e "s/[^[:print:]$(printf '\t')]/?/g"
+    }
 
-        if [ $# -lt 1 ]; then
-            printf '%s\n' "ask: needs a question" >&2
-            exit 1
-        fi
-        QUESTION="$*"
-        if [ -z "$QUESTION" ]; then
-            printf '%s\n' "ask: needs a question" >&2
-            exit 1
-        fi
-        QUESTION=$(clean_line "$QUESTION") || exit 1
-        if ! ( exec </dev/tty >/dev/tty ) 2>/dev/null; then
-            printf '%s\n' "$NO_ANSWER" >&2
-            exit 1
-        fi
-        printf '%s\n' "$QUESTION" >/dev/tty || {
-            printf '%s\n' "$NO_ANSWER" >&2
-            exit 1
-        }
-        IFS= read -r ANSWER </dev/tty || {
-            printf '%s\n' "$NO_ANSWER" >&2
-            exit 1
-        }
-        ANSWER=$(clean_line "$ANSWER") || exit 1
-        if [ -z "$ANSWER" ]; then
-            ANSWER="The user sent no text."
-        fi
-        printf 'ask question: %s\n' "$QUESTION"
-        printf 'ask answer: %s\n' "$ANSWER"
-    ) || exit 1
-}
+    if [ $# -lt 1 ]; then
+        printf '%s\n' "ask: needs a question" >&2
+        exit 1
+    fi
+    QUESTION="$*"
+    if [ -z "$QUESTION" ]; then
+        printf '%s\n' "ask: needs a question" >&2
+        exit 1
+    fi
+    QUESTION=$(clean_line "$QUESTION") || exit 1
+    if ! ( exec </dev/tty >/dev/tty ) 2>/dev/null; then
+        printf '%s\n' "$NO_ANSWER" >&2
+        exit 1
+    fi
+    printf '%s\n' "$QUESTION" >/dev/tty || {
+        printf '%s\n' "$NO_ANSWER" >&2
+        exit 1
+    }
+    IFS= read -r ANSWER </dev/tty || {
+        printf '%s\n' "$NO_ANSWER" >&2
+        exit 1
+    }
+    ANSWER=$(clean_line "$ANSWER") || exit 1
+    if [ -z "$ANSWER" ]; then
+        ANSWER="The user sent no text."
+    fi
+    printf 'ask question: %s\n' "$QUESTION"
+    printf 'ask answer: %s\n' "$ANSWER"
+)
 EOF
 )
 
@@ -299,7 +306,6 @@ FINISH_FUNCTION="finish() {
 }"
 
 main() {
-    trap 'stop_server; exit 1' USR1
     trap 'FINISH_REQUESTED=1' USR2
     trap 'stop_server; exit 129' HUP
     trap 'stop_server; exit 130' INT
@@ -344,6 +350,7 @@ check_can_run() {
     check_log_folder
     [ -n "$SSA_MODEL" ] || die "SSA_MODEL not set"
     check_commands
+    check_jq_rawfile
     check_json
     check_terminal
 }
@@ -359,11 +366,16 @@ check_log_folder() {
 }
 
 check_commands() {
-    for COMMAND in curl date grep jq od rm sed tr
+    for COMMAND in cat curl date grep jq od rm sed tr
     do
         command -v "$COMMAND" >/dev/null 2>&1 ||
             die "$COMMAND not found on PATH"
     done
+}
+
+check_jq_rawfile() {
+    jq -n --rawfile unused /dev/null '""' >/dev/null 2>&1 ||
+        die "jq --rawfile not supported"
 }
 
 check_json() {
@@ -779,11 +791,8 @@ read_feedback() {
     printf 'feedback: ' >/dev/tty || die "need /dev/tty or set SSA_YES=1"
     IFS= read -r ANSWER </dev/tty || die "need /dev/tty or set SSA_YES=1"
     if [ -z "$ANSWER" ]; then ANSWER="The user sent no text."; fi
-    ACTION_OUTPUT="User did not allow script to run. Reason:
-$ANSWER"
-    ACTION_EXIT=1
-    save_turn_output
-    append_action_result
+    printf '%s\n' "User did not allow script to run. Reason:
+$ANSWER" | append_user_text
 }
 
 run_script() {
@@ -885,7 +894,6 @@ die() {
     then
         printf 'log file: %s\n' "$LOG_FILE" >&2
     fi
-    if [ -n "${PID:-}" ]; then kill -USR1 "$PID" 2>/dev/null; fi
     exit 1
 }
 

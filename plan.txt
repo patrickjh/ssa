@@ -433,3 +433,22 @@ Read experiments/askssa-DeepSeekReview.txt.
 Decide which problems are real and which
 ones to implement. Leave askssa.sh as it
 is while deciding.
+
+49) Set up this Windows laptop for tests
+
+This laptop has no models and no
+llama-server. Git Bash is here. jq is
+installed and may not be on PATH. The
+launchers still point at /mnt/ssd.
+
+Set up Git Bash so ssa can run: PATH
+for jq, curl, and the other tools.
+Then a model path: cloud with SSA_URL
+and SSA_KEY, or llama-server plus a
+GGUF file.
+
+Maybe add a launcher that exports the
+Windows settings and calls ssa, the
+same way qwen2, gemma, and ds do.
+Keep it a settings file. Do not add
+a native Windows harness.
