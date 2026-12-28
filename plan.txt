@@ -390,3 +390,39 @@ as part of the reply. Pair with
 ask if both are tried.
 
     tell "looking at the files"
+
+45) Maybe add -h back for help
+
+Help is README.md, outside the
+program. ssa has no -h. Maybe add
+-h back so a person can print the
+flags, the settings, and how to
+run without opening README. Keep
+the text short, and decide whether
+README stays the full help or -h
+becomes the help.
+
+46) Keep all turns and restart when full
+
+Keep every turn. Do not slide the
+context window or drop old messages.
+When the next request would pass
+SSA_LIMIT, restart the agent loop.
+Tell the model the task, that the
+run is restarting, and the last
+script that ran. A full window is
+handled by restart, not by dropping
+history. Try this in
+experiments/askssa.sh.
+
+47) Look for simpler and shorter code
+
+Read the whole code base: ssa,
+AGENTS.md, README.md, the
+launchers, scriptsThatUseSsa,
+and experiments. Find ways to
+make the project simpler and
+shorter. Add each finding as a
+task in plan.txt. Leave the
+code as it is while collecting
+them.
