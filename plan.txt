@@ -426,3 +426,10 @@ shorter. Add each finding as a
 task in plan.txt. Leave the
 code as it is while collecting
 them.
+
+48) Review the DeepSeek review of askssa
+
+Read experiments/askssa-DeepSeekReview.txt.
+Decide which problems are real and which
+ones to implement. Leave askssa.sh as it
+is while deciding.

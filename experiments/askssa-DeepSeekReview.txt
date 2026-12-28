@@ -1,0 +1,81 @@
+﻿`reasoning_extra` always sends `{"reasoning_effort":"<value>"}`. `ssa` maps `0`,
+`off`, and `none` to `none` and omits the field for `1` or `on`. Here
+`SSA_REASONING=on` sends the literal effort `on` and `SSA_REASONING=0` sends
+`"0"`, and no server accepts either. `check_can_run` only rejects an empty
+value, so the bad effort reaches the provider and comes back as an HTTP error or
+as a field the server ignores.
+
+`ask` is `ask() { ( ... ) || exit 1; }`, so a failed `ask` exits the model's
+whole script, while `edit` is `edit() ( ... )` and only returns 1. A model that
+writes `ask "..." || fallback` gets no fallback, and a model that asks two
+questions in one script loses the second when the first cannot be answered. The
+no-terminal message makes this worse: it says "Pick a usual form and continue,"
+but by the time the model reads it the script has already exited.
+
+With `# complete` gone, `finish` is the only way a run ends short of the menu,
+`q`, or `SSA_PROMPTS`. A model that prints its answer and exits 0 without
+calling `finish` keeps the loop going to the limit, and the run then exits 1
+even though the task was done on the first turn. The prompt gives no second way
+to stop and no hint that forgetting `finish` costs the remaining prompts.
+
+`edit` captures jq's stderr into `RESULT` and then, on any nonzero exit,
+replaces it all with `edit: $FILE: cannot read file`. A file jq cannot read as
+text reports "cannot read file" even though the file is perfectly readable, and
+the real jq message is thrown away. The same branch fires for a jq that lacks
+`--rawfile`, so a tool problem is reported as a file problem.
+
+The reply is executed as one `sh -c` string made of the three function preludes
+followed by the reply, about 170 lines of prelude. `reply_is_script` validates
+the reply alone with `sh -n`, so any runtime message that quotes a line number
+points far past the end of the model's own script, and the model cannot use it
+to find its mistake.
+
+`finish` sends `USR2` to the harness and exits, which works only when it runs in
+the script's own shell. In a pipeline or a subshell it sets the flag but the
+script keeps running, so `echo done | finish` and `( finish )` leave later
+commands to run after the task is reported done. The flag is read only after the
+whole script exits 0, so a `finish` in a chain whose last command fails is
+dropped without a word.
+
+`ACTION_OUTPUT` is filled by command substitution, which drops NUL bytes, and
+only afterwards does `store_action_result` test `output_is_text` and fall back
+to `od -An -tx1`. The hex dump therefore describes already-damaged text rather
+than the script's real output. The test is close to dead code too: any byte
+sequence jq can encode counts as text, and a current jq replaces invalid UTF-8
+with U+FFFD and succeeds, so the fallback almost never runs.
+
+`edit` needs `jq --rawfile`, which is jq 1.6 or later, but the only probe is for
+`-b`. On an older jq the function fails at run time with the misleading message
+above. `check_commands` also never checks `cat`, even though `EDIT_FUNCTION` and
+`ASK_FUNCTION` are built with `$(cat <<'EOF')` at startup, so with no `cat` on
+`PATH` both variables come out empty and the model sees `edit: not found`
+instead of a harness error. `sh` and `uname` are unchecked too.
+
+`read_feedback` puts the user's note in `ACTION_OUTPUT` and sends it through
+`append_action_result`, so the model receives the note under an `Output:`
+heading with an exit code of 1. The note reads as if the script ran and failed
+rather than as if it was never run, which invites a retry of the same script.
+
+`die` ends with `kill -USR1 "$PID"`, but it has already called `stop_server` and
+is about to `exit 1`, and the `USR1` trap does exactly `stop_server; exit 1`.
+Nothing else sends `USR1`, so both the trap and the kill are unreachable
+leftovers from `ssa`.
+
+`check_number` adds a `0?*` arm that `ssa` does not have, so `SSA_PROMPTS=00` or
+`SSA_LIMIT=0400` is accepted by `ssa` and rejected here, with the same `invalid`
+message either way. A command line moved between the two files gets an error
+from one and not the other.
+
+The jq `-b` probe is written twice, once in `setup_jq_binary_flag` and again
+inside `edit`, and the same three `sed` expressions are written twice, in
+`clean_line` inside `ASK_FUNCTION` and in `sanitize_output` in the harness. Each
+`edit` argument error string also appears twice, in the flag parser and in the
+check that follows it. AGENTS.md asks for one clear job per function and long
+static text in variables; both copies have to be edited in step.
+
+The file is a fork of the whole harness rather than a change to it, so every fix
+in `ssa` has to be made twice, and the copies have already drifted: `SSA_WAIT`
+defaults to 240 here and 120 in `ssa`, `SSA_REASONING` defaults to `none` here
+and `0` there, `check_number` differs, `# complete` is replaced by `finish`, and
+the exit code of the last script is dropped on the `done` path. A reader cannot
+tell which file is the reference.
